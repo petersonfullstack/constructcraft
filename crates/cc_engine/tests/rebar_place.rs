@@ -1,0 +1,144 @@
+//! Bars placed by a design: part of a beam, over a support, by layer, in a
+//! part of a slab.
+
+use cc_core::ElementId;
+use cc_engine::Session;
+use cc_geom::rebar::Bar;
+use serde_json::{Value, json};
+
+fn run(s: &mut Session, name: &str, args: Value) -> Value {
+    s.execute(name, args).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+fn bars(s: &mut Session, id: u64) -> Vec<Bar> {
+    s.geometry().rebar[&ElementId(id)].bars.clone()
+}
+
+fn place(s: &mut Session, sets: Value) -> Vec<u64> {
+    let out = run(s, "rebar_place", json!({"sets": sets}));
+    out["ids"].as_array().unwrap().iter().filter_map(Value::as_u64).collect()
+}
+
+/// A beam type 20 × 50 to host the bars.
+fn session() -> (Session, u64) {
+    let mut s = Session::default();
+    let types = run(&mut s, "types_list", json!({"category": "beam"}));
+    let id = types.as_array().unwrap().iter().find_map(|t| t["id"].as_u64()).unwrap();
+    let made = run(&mut s, "type_duplicate", json!({"type": id, "name": "20x50"}));
+    let t = made["id"].as_u64().unwrap();
+    run(&mut s, "type_set", json!({"type": t, "params": {"width": 0.2, "height": 0.5}}));
+    let b = run(&mut s, "beam_create", json!({"start": [0.0, 0.0], "end": [6.0, 0.0], "type": t}));
+    let b = b["id"].as_u64().unwrap();
+    (s, b)
+}
+
+#[test]
+fn bars_run_from_where_to_where_they_are_told() {
+    let (mut s, b) = session();
+    let ids = place(
+        &mut s,
+        json!([
+            // Over the first support, from the span before, bent down at the far end.
+            {"host": b, "layout": "top", "diameter": 0.0125, "count": 2, "cover": 0.03, "from": -1.2, "to": 1.5, "legs": [0.0, 0.25]},
+            {"host": b, "layout": "bottom", "diameter": 0.016, "cover": 0.03, "from": 0.5, "to": 5.5, "layer": 1, "across": [0.02]},
+            {"host": b, "layout": "stirrups", "diameter": 0.005, "cover": 0.03, "spacing": 0.10, "from": 0.05, "to": 1.05},
+            {"host": b, "layout": "stirrups", "diameter": 0.005, "cover": 0.03, "spacing": 0.20, "from": 1.25, "to": 4.85},
+        ]),
+    );
+    let top = bars(&mut s, ids[0]);
+    assert_eq!(top.len(), 2);
+    assert!((top[0].points[0].x + 1.2).abs() < 1e-9 && (top[0].points[1].x - 1.5).abs() < 1e-9);
+    assert!((top[0].points[1].z - top[0].points[2].z - 0.25).abs() < 1e-9, "down into the beam");
+    assert!((top[0].length() - 2.95).abs() < 1e-9);
+    let low = bars(&mut s, ids[1]);
+    assert_eq!(low.len(), 1);
+    assert!((low[0].length() - 5.0).abs() < 1e-9 && (low[0].points[0].y - 0.02).abs() < 1e-9);
+    // A layer up from the first: cover, stirrup, half a bar, and a bar and the clear distance.
+    let first = 0.03 + 0.005 + 0.008;
+    let under = low[0].points[0].z - (top[0].points[0].z - 0.5 + 2.0 * 0.035 + 0.00625);
+    assert!(under > first, "{under}");
+    let (near, far) = (bars(&mut s, ids[2]), bars(&mut s, ids[3]));
+    assert_eq!((near.len(), far.len()), (11, 19));
+    assert!((near[0].points[0].x - 0.05).abs() < 1e-9 && (far[18].points[0].x - 4.85).abs() < 1e-9);
+    // One step to undo, and the values survive a file.
+    let text = cc_core::to_ron(s.project()).unwrap();
+    let again = cc_core::from_ron(&text).unwrap();
+    assert_eq!(again.element(ElementId(ids[0])).unwrap().kind, s.project().element(ElementId(ids[0])).unwrap().kind);
+    assert!(s.doc.undo());
+    assert!(s.project().element(ElementId(ids[0])).is_none() && s.project().element(ElementId(ids[3])).is_none());
+}
+
+#[test]
+fn sets_are_changed_for_others_in_one_step() {
+    let (mut s, b) = session();
+    let old = place(&mut s, json!([{"host": b, "layout": "bottom", "from": 0.0, "to": 6.0}]));
+    let new = run(
+        &mut s,
+        "rebar_place",
+        json!({"remove": old, "sets": [{"host": b, "layout": "bottom", "count": 3, "from": 0.1, "to": 5.9}]}),
+    );
+    let new = new["ids"][0].as_u64().unwrap();
+    assert!(s.project().element(ElementId(old[0])).is_none());
+    assert_eq!(bars(&mut s, new).len(), 3);
+    s.doc.undo();
+    assert!(s.project().element(ElementId(old[0])).is_some());
+    for bad in [
+        json!({"host": b, "layout": "bottom", "from": 1.0}),
+        json!({"host": b, "layout": "bottom", "from": 2.0, "to": 1.0}),
+        json!({"host": b, "layout": "slab_top"}),
+        json!({"host": b, "layout": "top", "region": [[0, 0], [1, 0], [1, 1]]}),
+        json!({"host": b, "layout": "stirrups", "spacing": 0.001}),
+    ] {
+        assert!(s.execute("rebar_place", json!({"sets": [bad]})).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_part_of_a_slab_is_reinforced() {
+    let mut s = Session::default();
+    let slab = run(&mut s, "floor_create", json!({"boundary": [[0, 0], [8, 0], [8, 6], [0, 6]], "structural": true}));
+    let slab = slab["id"].as_u64().unwrap();
+    let ids = place(
+        &mut s,
+        json!([
+            {"host": slab, "layout": "slab_top", "spacing": 0.2, "cover": 0.02, "region": [[3, 2], [5, 2], [5, 4], [3, 4]]},
+            {"host": slab, "layout": "slab_bottom", "spacing": 0.2, "cover": 0.02, "angle": 90, "edge_hook": 0.05,
+             "region": [[1, -1], [2, -1], [2, 3], [1, 3]]},
+        ]),
+    );
+    let top = bars(&mut s, ids[0]);
+    assert_eq!(top.len(), 10);
+    for b in &top {
+        assert!((b.length() - 2.0).abs() < 1e-9 && b.points.iter().all(|p| p.x > 2.99 && p.x < 5.01 && p.y > 1.99));
+    }
+    // Cut at the slab's cover, bent there and straight inside.
+    let low = bars(&mut s, ids[1]);
+    assert_eq!((low.len(), low[0].points.len()), (5, 3));
+    // The part goes with the slab.
+    run(&mut s, "elements_move", json!({"ids": [slab], "delta": [10.0, 0.0]}));
+    assert!(bars(&mut s, ids[0]).iter().all(|b| b.points.iter().all(|p| p.x > 12.99)));
+}
+
+/// Splices shared among three groups: no more than a third of the bars are
+/// spliced at one place.
+#[test]
+fn splices_are_shared_among_groups() {
+    let mut s = cc_core::Splice::new(12.0, 0.6);
+    let cuts = |s: &cc_core::Splice, i| s.pieces(30.0, i).iter().skip(1).map(|p| p.0).collect::<Vec<_>>();
+    assert_eq!(cuts(&s, 0), cuts(&s, 2), "every other bar, as always");
+    s.groups = 3;
+    assert!(s.is_valid());
+    let (a, b, c) = (cuts(&s, 0), cuts(&s, 1), cuts(&s, 2));
+    assert_eq!(a, cuts(&s, 3));
+    for (p, q) in [(&a, &b), (&b, &c), (&a, &c)] {
+        // Clear of one another by more than a fifth of the lap.
+        assert!(p.iter().all(|x| q.iter().all(|y| (x - y).abs() > 1.2 * 0.6)), "{p:?} {q:?}");
+    }
+    for i in 0..3 {
+        let pieces = s.pieces(30.0, i);
+        assert!(pieces.iter().all(|(x, y)| y - x <= 12.0 + 1e-9), "{pieces:?}");
+        assert!((pieces.last().unwrap().1 - 30.0).abs() < 1e-9);
+    }
+    s.groups = 0;
+    assert!(!s.is_valid());
+}

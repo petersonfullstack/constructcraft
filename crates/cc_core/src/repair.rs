@@ -27,7 +27,12 @@ fn element_is_valid(e: &Element) -> bool {
         ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) | ElementKind::WallOpening(h) => {
             finite(&[h.offset, h.sill_height])
         }
-        ElementKind::Floor(f) => f.height_offset.is_finite() && f.boundary.len() >= 3 && finite_points(&f.boundary),
+        ElementKind::Floor(f) => {
+            f.height_offset.is_finite()
+                && f.boundary.len() >= 3
+                && finite_points(&f.boundary)
+                && f.slope.is_none_or(crate::Floor::slope_is_valid)
+        }
         ElementKind::Ceiling(c) => c.height_offset.is_finite() && c.boundary.len() >= 3 && finite_points(&c.boundary),
         ElementKind::Roof(r) => {
             let shape = match r.shape {
@@ -224,7 +229,14 @@ impl Project {
                     repairs += crate::bar_tag::repair_type(text_size) + font.repair()
                 }
                 TypeData::Tag { style, .. } => repairs += style.repair(),
-                TypeData::Pile { section, .. } => repairs += usize::from(section.repair()),
+                TypeData::Pile { section, bell, .. } => {
+                    repairs += usize::from(section.repair());
+                    let round = matches!(section, crate::pile::PileSection::Round { .. });
+                    if bell.is_some_and(|b| !round || !b.fits(section.size())) {
+                        *bell = None;
+                        repairs += 1;
+                    }
+                }
                 TypeData::Room {}
                 | TypeData::RoomSeparator {}
                 | TypeData::AreaBoundary {}
@@ -321,13 +333,20 @@ impl Project {
                 TypeData::Pipe { diameter, .. } | TypeData::Conduit { diameter, .. } => {
                     repairs += usize::from(fix_positive(diameter, 0.025));
                 }
-                TypeData::Foundation { kind, width, length, thickness, haunch, pile_cap, .. } => {
+                TypeData::Foundation { kind, width, length, thickness, haunch, pile_cap, taper, .. } => {
                     repairs += usize::from(fix_positive(width, 1.0))
                         + usize::from(fix_positive(length, 1.0))
                         + usize::from(fix_positive(thickness, 0.4));
                     // A haunch that makes no section: a plain strip.
                     if haunch.is_some_and(|h| !h.fits(*width, *thickness)) {
                         *haunch = None;
+                        repairs += 1;
+                    }
+                    // A taper that makes no body: a plain pad.
+                    if taper
+                        .is_some_and(|t| *kind != crate::FoundationKind::Pad || !t.fits(*width, *length, *thickness))
+                    {
+                        *taper = None;
                         repairs += 1;
                     }
                     // Pile caps have their piles' layout, other kinds none.
@@ -869,6 +888,15 @@ impl Project {
                     && (beams.contains(&r.host) || strips.contains(&r.host)))
             {
                 r.legs = 2;
+                repairs += 1;
+            }
+        }
+        // A placement out of range: the set fills its host again.
+        for e in self.elements.values_mut() {
+            if let ElementKind::Rebar(r) = &mut e.kind
+                && r.placement.as_ref().is_some_and(|p| !p.is_valid())
+            {
+                r.placement = None;
                 repairs += 1;
             }
         }

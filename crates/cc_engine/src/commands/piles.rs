@@ -41,7 +41,7 @@ fn new_pile_type(id: ElementTypeId, section: PileSection, kind: PileKind, materi
     ElementType {
         id,
         name: pile_type_name(&section),
-        data: TypeData::Pile { section, kind, material },
+        data: TypeData::Pile { section, kind, material, bell: None },
         info: Default::default(),
         uid: Default::default(),
     }
@@ -287,6 +287,7 @@ fn new_cap_type(id: ElementTypeId, cap: PileCap, thickness: f64, material: Strin
             material,
             haunch: None,
             pile_cap: Some(cap),
+            taper: None,
         },
         info: Default::default(),
         uid: Default::default(),

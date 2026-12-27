@@ -1361,6 +1361,10 @@ impl<'a> Exporter<'a> {
                     let swept = g.body().and_then(|body| self.strip_sweep(body, level_z));
                     let shell = match swept {
                         Some(item) => Some(item),
+                        None if g.taper.is_some() => {
+                            let body = self.geom.solids.iter().find(|s| s.element == e.id);
+                            body.map(|s| s.faces.clone()).map(|faces| self.faceted_brep(&faces, level_z))
+                        }
                         None => g.body().map(|body| {
                             let mut s = cc_geom::Solid::new(e.id, e.category(), [0; 3]);
                             body.add_to(&mut s);
@@ -1404,8 +1408,11 @@ impl<'a> Exporter<'a> {
                         ("NetVolume", Quantity::Volume(g.volume())),
                     ];
                     match kind {
-                        cc_core::FoundationKind::Pad => StructureProduct::new("IFCFOOTING", "PAD_FOOTING", vec![item])
-                            .quantities("Qto_FootingBaseQuantities", q),
+                        cc_core::FoundationKind::Pad => {
+                            let product = StructureProduct::new("IFCFOOTING", "PAD_FOOTING", vec![item])
+                                .quantities("Qto_FootingBaseQuantities", q);
+                            if brep { product.brep() } else { product }
+                        }
                         cc_core::FoundationKind::Strip => {
                             let product = StructureProduct::new("IFCFOOTING", "STRIP_FOOTING", vec![item])
                                 .quantities("Qto_FootingBaseQuantities", q);
@@ -1447,6 +1454,11 @@ impl<'a> Exporter<'a> {
                     let Some(g) = self.geom.piles.get(&e.id) else { continue };
                     let (z0, z1) = g.z_range;
                     let item = match *section {
+                        // A widened base: the body as a closed shell.
+                        cc_core::pile::PileSection::Round { .. } if g.bell.is_some() => {
+                            let faces: Vec<_> = self.geom.body_of(e.id).flat_map(|s| s.faces.iter().cloned()).collect();
+                            self.faceted_brep(&faces, level_z)
+                        }
                         cc_core::pile::PileSection::Round { diameter } => {
                             let center = self.point2(g.position);
                             let position2 = self.w.add("IFCAXIS2PLACEMENT2D", args![center, Value::Null]);
@@ -1491,13 +1503,14 @@ impl<'a> Exporter<'a> {
                         own.push(("Cap", label(&guid)));
                         own.push(("CapIndex", text(r.index.to_string())));
                     }
-                    StructureProduct {
+                    let product = StructureProduct {
                         extra: vec![Value::Enum(construction)],
                         object_type: object_type.map(str::to_string),
                         own: Some((PILE_PSET, own)),
                         ..StructureProduct::new("IFCPILE", predefined, vec![item])
                     }
-                    .quantities("Qto_PileBaseQuantities", q)
+                    .quantities("Qto_PileBaseQuantities", q);
+                    if g.bell.is_some() { product.brep() } else { product }
                 }
                 (ElementKind::Stair(s), TypeData::Stair { build, .. }) => {
                     let Some(g) = cc_geom::stair_geom(project, e, s) else { continue };
@@ -3650,7 +3663,8 @@ impl<'a> Exporter<'a> {
         if profile.len() < 3 {
             return;
         }
-        let (placement, shape) = if self.cut_by_join(id) {
+        let sloping = matches!(&e.kind, ElementKind::Floor(f) if f.slope.is_some());
+        let (placement, shape) = if self.cut_by_join(id) || sloping {
             // Joined elements cut it: the body as it remains.
             let placement = self.local_placement(Some(storey), Frame::at(DVec3::ZERO));
             let items = self.cut_body(id, project.level_elevation(e.level));

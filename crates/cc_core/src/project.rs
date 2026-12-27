@@ -448,7 +448,16 @@ impl Project {
             let material = n("tpl-mat-concrete");
             types.push((
                 n(key),
-                TypeData::Foundation { kind, width, length, thickness, material, haunch: None, pile_cap: None },
+                TypeData::Foundation {
+                    kind,
+                    width,
+                    length,
+                    thickness,
+                    material,
+                    haunch: None,
+                    pile_cap: None,
+                    taper: None,
+                },
             ));
         }
         let (stair, stair_width, max_riser, tread) = s.stair;
@@ -812,6 +821,7 @@ impl Project {
                     material: concrete.clone(),
                     haunch: None,
                     pile_cap: None,
+                    taper: None,
                 };
                 self.types.insert(
                     id,

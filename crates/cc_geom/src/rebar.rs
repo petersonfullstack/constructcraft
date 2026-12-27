@@ -229,7 +229,7 @@ pub(crate) fn stations(a: f64, b: f64, spacing: f64) -> Vec<f64> {
     if b < a || spacing <= 0.0 {
         return Vec::new();
     }
-    let count = (((b - a) / spacing).floor() as usize + 1).min(MAX_STIRRUPS);
+    let count = (((b - a) / spacing + 1e-9).floor() as usize + 1).min(MAX_STIRRUPS);
     let start = a + ((b - a) - spacing * (count - 1) as f64) / 2.0;
     (0..count).map(|i| start + spacing * i as f64).collect()
 }
@@ -606,6 +606,7 @@ impl Supports {
                 length: a.length * d,
                 lap,
                 min_hook: Anchorage::MIN_HOOK * d,
+                leg: a.leg.map(|l| l * d),
                 hook: a.hook,
             })
         };
@@ -631,6 +632,8 @@ struct EndAnchor<'a> {
     lap: f64,
     min_hook: f64,
     hook: AnchorHook,
+    /// The leg of every hook, when it is given.
+    leg: Option<f64>,
 }
 
 /// The stretches `(from, to)` along the axis of the beam `g` where the bar
@@ -740,7 +743,7 @@ fn anchor_end(
     }
     let leg = hook.map_or(0.0, |dir| {
         let height = if dir < 0.0 { elevation - (anchor.z.0 + cover) } else { anchor.z.1 - cover - elevation };
-        let want = (anchor.length - run).max(anchor.min_hook);
+        let want = anchor.leg.unwrap_or(anchor.length - run).max(anchor.min_hook);
         if height >= anchor.min_hook { want.min(height) * dir.signum() } else { 0.0 }
     });
     Some((u, leg))
@@ -914,6 +917,10 @@ fn flexural_sets(project: &Project) -> BTreeMap<ElementId, Flexural<'_>> {
     for e in project.elements.values() {
         let ElementKind::Rebar(r) = &e.kind else { continue };
         let RebarLayout::Longitudinal { face, .. } = r.layout else { continue };
+        // A further layer is not the one the stirrups' loops go around.
+        if r.placement.as_ref().is_some_and(|p| p.layer > 0) {
+            continue;
+        }
         let [bottom, top] = out.entry(r.host).or_default();
         let slot = if face == BarFace::Top { top } else { bottom };
         if slot.is_none() {
@@ -940,6 +947,30 @@ fn beam_layers(half: f64, height: f64, face: BarFace, count: u32, d: f64, inset:
             spread(n, half).into_iter().map(|v| (v, z)).collect()
         })
         .collect()
+}
+
+/// The bars of a set a design placed: all in one layer, spread over the
+/// width or where it says, `(v, z)` as [`beam_layers`]' are.
+fn placed_lines(
+    p: &cc_core::Placement,
+    half: f64,
+    height: f64,
+    face: BarFace,
+    count: u32,
+    d: f64,
+    inset: f64,
+) -> Vec<(f64, f64)> {
+    let lift = (d + clear_distance(d)) * f64::from(p.layer);
+    let z = match face {
+        BarFace::Top => (height - inset - lift).max(inset),
+        BarFace::Bottom | BarFace::Perimeter => (inset + lift).min((height - inset).max(inset)),
+    };
+    let half = (half - inset).max(0.0);
+    let across = match p.across.is_empty() {
+        true => spread(count as usize, half),
+        false => p.across.iter().map(|v| v.clamp(-half, half)).collect(),
+    };
+    across.into_iter().map(|v| (v, z)).collect()
 }
 
 /// The first layer of `set` (see [`beam_layers`]), inside stirrups `ds` thick.
@@ -1019,17 +1050,26 @@ fn beam_bars(
         _ => None,
     };
     let bend = anchors.map(|a| a.and_then(|a| a.hook.direction(face)));
+    // The part of the beam a design gives the set, with the legs of its bars
+    // towards the middle of the section.
+    let placed = r.placement.as_ref();
+    let span = placed.and_then(|p| p.span);
+    let own_legs = placed.map_or([0.0; 2], |p| {
+        let inwards = if face == Some(BarFace::Top) { -1.0 } else { 1.0 };
+        p.legs.map(|l| if face.is_some() { l * inwards } else { 0.0 })
+    });
+    let (s0, s1) = span.map_or((u0, u1), |(a, b)| (a.max(u0), b.min(u1)));
     // The bars along the lines `(v, z)` of the section, spliced where longer than the stock.
     let runs = |lines: Vec<(f64, f64)>| {
         let mut bars = Vec::new();
         for (index, (v, z)) in lines.into_iter().enumerate() {
             // Length of the bar per meter of the axis: its own radius on an arc, the slope.
             let scale = g.arc.as_ref().map_or(k, |a| (a.radius_at(v) / a.radius.max(1e-9)).max(1e-9));
-            let (mut a, mut b) = run_past((u0, u1), cover, past, scale);
+            let (mut a, mut b) = span.unwrap_or_else(|| run_past((u0, u1), cover, past, scale));
             // Into the supports at the ends framed into one, with the hooks' legs.
-            let mut legs = [0.0; 2];
+            let mut legs = own_legs;
             for (end, anchor) in anchors.iter().enumerate() {
-                let Some(anchor) = anchor else { continue };
+                let Some(anchor) = anchor.as_ref().filter(|_| span.is_none()) else { continue };
                 let bend = bend.get(end).copied().flatten();
                 let Some((u, leg)) = anchor_end(g, v, z, end == 1, anchor, cover, scale, bend) else { continue };
                 if end == 0 {
@@ -1057,9 +1097,10 @@ fn beam_bars(
     };
     let inset = cover + ds + d / 2.0;
     match *layout {
-        RebarLayout::Longitudinal { face, count } => {
-            runs(beam_layers(g.half, height, face, count, d, inset).into_iter().flatten().collect())
-        }
+        RebarLayout::Longitudinal { face, count } => runs(match placed {
+            Some(p) if p.layer > 0 || !p.across.is_empty() => placed_lines(p, g.half, height, face, count, d, inset),
+            _ => beam_layers(g.half, height, face, count, d, inset).into_iter().flatten().collect(),
+        }),
         RebarLayout::Sides { count, spacing } => {
             let v = (g.half - inset).max(0.0);
             let heights = side_heights(count, spacing, inset, height - inset);
@@ -1093,7 +1134,7 @@ fn beam_bars(
                 .collect();
             let ends = EndHooks::of_tie(0.75 * std::f64::consts::PI, std::f64::consts::PI, d, false);
             let mut out = Vec::new();
-            for u in stations(u0, u1, spacing) {
+            for u in stations(s0, s1, spacing) {
                 for (from, to) in &ties {
                     if out.len() >= MAX_BARS {
                         return out;
@@ -1133,7 +1174,7 @@ fn beam_bars(
                 loops.extend(inner_loops(r.legs, v, &bars, (dm + d) / 2.0));
             }
             let mut out = Vec::new();
-            for u in stations(u0, u1, spacing) {
+            for u in stations(s0, s1, spacing) {
                 for &(a, b) in &loops {
                     if out.len() >= MAX_BARS {
                         return out;
@@ -1343,12 +1384,18 @@ fn column_bars(
     let place = |p: DVec2, z: f64| (frame.position + rot.rotate(p)).extend(z);
     let (base, top) = frame.z;
     let (w, depth) = shape.size;
+    // The part of its height a design gives the set.
+    let span = r.placement.as_ref().and_then(|p| p.span);
+    let (tie0, tie1) = span.map_or((base + r.cover, top - r.cover), |(a, b)| {
+        ((base + a).max(base + r.cover), (base + b).min(top - r.cover))
+    });
     match r.layout {
         RebarLayout::Longitudinal { .. } => {
             // The bars are cut in the lifts the column is cast in, at the heights
             // given or equal ones under the stock length; with a stagger, every
             // other bar around the section is cut that much higher.
             let lap = lap_of(r, d);
+            let (base, top) = span.map_or((base, top), |(a, b)| (base + a, base + b));
             let plain = r.column_pieces(top - base, lap, false);
             let staggered = r.column_pieces(top - base, lap, true);
             let placed = shape.bars(r, d, ds);
@@ -1393,7 +1440,7 @@ fn column_bars(
                     .map(|(lo, hi)| [lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)])
                     .collect();
                 let mut out = Vec::new();
-                for z in stations(base + r.cover, top - r.cover, spacing) {
+                for z in stations(tie0, tie1, spacing) {
                     for l in &loops {
                         if out.len() >= MAX_BARS {
                             return out;
@@ -1418,7 +1465,7 @@ fn column_bars(
             }
             // The hooks close the stirrup at a convex corner.
             let outline = if hooks.is_some() { from_convex_corner(outline) } else { outline };
-            stations(base + r.cover, top - r.cover, spacing)
+            stations(tie0, tie1, spacing)
                 .into_iter()
                 .map(|z| Bar {
                     true_length: length,
@@ -1461,7 +1508,7 @@ fn column_bars(
             let ends = EndHooks::of_tie(0.75 * std::f64::consts::PI, std::f64::consts::PI, d, false);
             let hooks = ends.length();
             let mut out = Vec::new();
-            for z in stations(base + r.cover, top - r.cover, spacing) {
+            for z in stations(tie0, tie1, spacing) {
                 for (a, b) in &ties {
                     if out.len() >= MAX_BARS {
                         return out;
@@ -1611,6 +1658,7 @@ mod tests {
             length: 0.4,
             lap: 0.4,
             min_hook: 0.08,
+            leg: None,
             hook: AnchorHook::Auto,
         }
     }

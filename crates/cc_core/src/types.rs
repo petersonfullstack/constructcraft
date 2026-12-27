@@ -662,6 +662,9 @@ pub enum TypeData {
         /// and `length` are kept as its outline's size, see [`crate::pile`]).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pile_cap: Option<crate::pile::PileCap>,
+        /// Pads only: a top that slopes from the edges to the column.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        taper: Option<PadTaper>,
     },
     /// Piles of `section` made as `kind` says, in `material`.
     Pile {
@@ -669,6 +672,9 @@ pub enum TypeData {
         #[serde(default)]
         kind: crate::pile::PileKind,
         material: String,
+        /// Round piles only: a widened base, as a belled caisson's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bell: Option<crate::pile::PileBell>,
     },
     /// Stair: risers at most `max_riser` high, treads `tread` deep (or from
     /// Blondel's formula, see `rules`), built as `build` says.
@@ -1056,6 +1062,32 @@ pub enum FoundationKind {
     PileCap,
 }
 
+/// The top of a pad footing as a truncated pyramid: the sides rise straight
+/// to `edge`, then the top slopes up to a flat of `top_width` × `top_length`
+/// (along the pad's width and length, centered) at the type's `thickness`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PadTaper {
+    pub edge: f64,
+    pub top_width: f64,
+    pub top_length: f64,
+}
+
+impl PadTaper {
+    /// Whether the values make a body in a pad of these sides.
+    pub fn fits(&self, width: f64, length: f64, thickness: f64) -> bool {
+        let within = |v: f64, most: f64| v.is_finite() && v > 1e-4 && v <= most + 1e-9;
+        within(self.edge, thickness - 1e-4) && within(self.top_width, width) && within(self.top_length, length)
+    }
+
+    /// Volume of the pad.
+    pub fn volume(&self, width: f64, length: f64, thickness: f64) -> f64 {
+        let (w, l) = (self.top_width, self.top_length);
+        // Exact for sides that slope at different rates too (a prismatoid).
+        let middle = (width + w) * (length + l) / 4.0;
+        width * length * self.edge + (thickness - self.edge) * (width * length + 4.0 * middle + w * l) / 6.0
+    }
+}
+
 /// The section of a strip footing with a beam on top (an inverted T): the
 /// footing slab is the type's `thickness` deep at the faces of the beam and
 /// `edge_thickness` at its edges, its top sloping between them (a haunch;
@@ -1111,6 +1143,16 @@ impl StripHaunch {
 }
 
 impl TypeData {
+    /// The taper of a pad footing type (`None` for a plain pad and other types).
+    pub fn pad_taper(&self) -> Option<PadTaper> {
+        match self {
+            TypeData::Foundation { kind: FoundationKind::Pad, width, length, thickness, taper, .. } => {
+                taper.filter(|t| t.fits(*width, *length, *thickness))
+            }
+            _ => None,
+        }
+    }
+
     /// Depth of a foundation from its top to its bottom: its thickness,
     /// plus the beam on top of a haunched strip. 0 for other types.
     pub fn foundation_depth(&self) -> f64 {

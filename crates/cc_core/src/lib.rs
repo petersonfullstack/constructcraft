@@ -64,6 +64,7 @@ pub mod pipe_file;
 pub mod pipe_series;
 mod pipe_series_project;
 pub mod pipe_support;
+mod placement;
 pub mod plugin_data;
 pub mod profile;
 pub mod profile_catalog;
@@ -165,6 +166,7 @@ pub use phase::{Phase, PhaseDisplay, PhaseFilter, PhaseGraphics, PhaseState, Pha
 pub use pipe_series::{
     CatalogFitting, FittingRowKind, PipeJoint, PipeMaterial, PipeSeries, PipeSize, PipeUse, Transition,
 };
+pub use placement::Placement;
 pub use profile::{ProfilePoint, SketchPlane};
 pub use project::{
     Group, Level, Project, ProjectField, ProjectInfo, can_join_geometry, join_priority, template_default,
@@ -186,8 +188,8 @@ pub use structural_profile::{ProfileDef, ProfileMaterial, ProfileShape, SectionO
 pub use sun::{SunDate, SunInterval, SunMode, SunPreset, SunSettings, SunSite, SunState};
 pub use transform::PlanTransform;
 pub use types::{
-    Category, ColumnSection, ElementType, FoundationKind, Layer, LayerFunction, SectionShape, StripHaunch, TypeData,
-    TypeInfo, WallFunction, stair_layout,
+    Category, ColumnSection, ElementType, FoundationKind, Layer, LayerFunction, PadTaper, SectionShape, StripHaunch,
+    TypeData, TypeInfo, WallFunction, stair_layout,
 };
 pub use units::{AreaUnit, LengthUnit, MeasurementSystem, NumberStyle, SlopeUnit, Units, VolumeUnit};
 pub use view::{

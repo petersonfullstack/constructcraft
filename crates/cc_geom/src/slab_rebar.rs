@@ -28,6 +28,8 @@ pub(crate) struct Slab {
     pub circles: Vec<(DVec2, f64)>,
     /// Bottom and top of its structure.
     pub z: (f64, f64),
+    /// A sloping slab: how much it rises, and from where.
+    pub slope: Option<(DVec2, DVec2)>,
 }
 
 impl Slab {
@@ -46,6 +48,7 @@ impl Slab {
                     holes: f.all_openings().filter(|o| o.len() >= 3).cloned().collect(),
                     circles,
                     z: (top - below, top - above),
+                    slope: f.slope.zip(f.boundary.first().copied()),
                 })
             }
             ElementKind::Foundation(f) => {
@@ -53,7 +56,13 @@ impl Slab {
                 let TypeData::Foundation { thickness, .. } = &ty.data else { return None };
                 let top = level + f.top_offset;
                 let circles = f.sketch.iter().flat_map(|s| &s.curves).filter_map(circle_of).collect();
-                Some(Slab { outline: polygon::ccw(boundary), holes: Vec::new(), circles, z: (top - thickness, top) })
+                Some(Slab {
+                    outline: polygon::ccw(boundary),
+                    holes: Vec::new(),
+                    circles,
+                    z: (top - thickness, top),
+                    slope: None,
+                })
             }
             _ => None,
         }
@@ -256,6 +265,21 @@ impl Region {
     }
 }
 
+/// What the stretches of a line in the slab have in common with those in a
+/// part of it; an end the part cuts is not on the slab's edge.
+fn common(slab: &[Stretch], part: &[Stretch]) -> Vec<Stretch> {
+    let mut out = Vec::new();
+    for s in slab {
+        for p in part {
+            let (from, to) = (s.from.max(p.from), s.to.min(p.to));
+            if to - from > 1e-9 {
+                out.push(Stretch { from, to, edge: (s.edge.0 && s.from >= p.from, s.edge.1 && s.to <= p.to) });
+            }
+        }
+    }
+    out
+}
+
 /// The pieces of a bar `length` long: whole, or cut by the splice.
 fn pieces(splice: Option<Splice>, length: f64, index: usize) -> Vec<(f64, f64)> {
     splice.map_or_else(|| vec![(0.0, length)], |s| s.pieces(length, index))
@@ -264,6 +288,23 @@ fn pieces(splice: Option<Splice>, length: f64, index: usize) -> Vec<(f64, f64)> 
 /// The bars of the set `r` (bars `d` thick) in `slab`; `other` is the
 /// largest bar of the other sets of its layer, which an `inner` set lies inside.
 pub(crate) fn slab_bars(slab: &Slab, r: &Rebar, d: f64, other: f64) -> Vec<Bar> {
+    let mut bars = level_bars(slab, r, d, other);
+    // Laid out in plan, then leaned with the slab: the distance from its top
+    // is across it, so longer straight down.
+    if let Some((rise, from)) = slab.slope {
+        let stretch = (1.0 + rise.length_squared()).sqrt();
+        for bar in &mut bars {
+            for p in &mut bar.points {
+                p.z = slab.z.1 + (p.z - slab.z.1) * stretch + rise.dot(p.truncate() - from);
+            }
+            bar.true_length = None;
+        }
+    }
+    bars
+}
+
+/// The bars as they lie in a level slab.
+fn level_bars(slab: &Slab, r: &Rebar, d: f64, other: f64) -> Vec<Bar> {
     // Trimming bars lie right on the line the cover draws around an opening:
     // their region stops a hair short of it, so that line is inside.
     let hair = if matches!(r.layout, RebarLayout::SlabTrim { .. }) { 1e-6 } else { 0.0 };
@@ -308,16 +349,37 @@ pub(crate) fn slab_bars(slab: &Slab, r: &Rebar, d: f64, other: f64) -> Vec<Bar> 
             let z = height(top, inner);
             let dir = DVec2::from_angle(angle_deg.to_radians());
             let across = dir.perp();
-            let middle = slab.middle();
+            // The part of the slab a design gives the set, else all of it.
+            let part: Vec<DVec2> = r.placement.iter().flat_map(|p| &p.region).map(|p| slab.middle() + *p).collect();
+            let part = (part.len() >= 3).then(|| Slab {
+                outline: polygon::ccw(&part),
+                holes: Vec::new(),
+                circles: Vec::new(),
+                z: slab.z,
+                slope: None,
+            });
+            let within = part.as_ref().map(|p| Region::new(p, 0.0));
+            let middle = part.as_ref().unwrap_or(slab).middle();
             // Lines either side of the one through the middle of the slab.
-            let reach = slab.outline.iter().map(|p| (*p - middle).dot(across));
+            let reach = part.as_ref().unwrap_or(slab).outline.iter().map(|p| (*p - middle).dot(across));
             let (lo, hi) = reach.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
-            let (first, last) = ((lo / spacing).ceil() as i64, (hi / spacing).floor() as i64);
+            // In a part, as many bars as its width takes `spacing` each, half of it from its sides.
+            let lines: Vec<f64> = if part.is_some() {
+                let n = (((hi - lo) / spacing - 1e-6).ceil().max(1.0) as usize).min(MAX_LINES);
+                (0..n).map(|k| (lo + hi) / 2.0 + (k as f64 - (n - 1) as f64 / 2.0) * spacing).collect()
+            } else {
+                let (first, last) = ((lo / spacing).ceil() as i64, (hi / spacing).floor() as i64);
+                (first..=last).take(MAX_LINES).map(|k| k as f64 * spacing).collect()
+            };
             // A positive hook turns towards the middle of the slab: down from a top bar.
             let leg = if top { -hook } else { hook };
-            for (index, k) in (first..=last).take(MAX_LINES).enumerate() {
-                let origin = middle + across * (k as f64 * spacing);
-                for s in region.stretches(origin, dir) {
+            for (index, off) in lines.into_iter().enumerate() {
+                let origin = middle + across * off;
+                let mut whole = region.stretches(origin, dir);
+                if let Some(within) = &within {
+                    whole = common(&whole, &within.stretches(origin, dir));
+                }
+                for s in whole {
                     let legs = (if s.edge.0 { leg } else { 0.0 }, if s.edge.1 { leg } else { 0.0 });
                     straight(&mut bars, origin + dir * s.from, origin + dir * s.to, z, index, legs);
                 }
@@ -439,13 +501,13 @@ mod tests {
     fn disc(radius: f64) -> Slab {
         let n = 120;
         let outline = (0..n).map(|i| DVec2::from_angle(i as f64 / n as f64 * TAU) * radius).collect();
-        Slab { outline, holes: Vec::new(), circles: vec![(DVec2::ZERO, radius)], z: (0.0, 0.2) }
+        Slab { outline, holes: Vec::new(), circles: vec![(DVec2::ZERO, radius)], z: (0.0, 0.2), slope: None }
     }
 
     fn square(side: f64) -> Slab {
         let h = side / 2.0;
         let outline = vec![DVec2::new(-h, -h), DVec2::new(h, -h), DVec2::new(h, h), DVec2::new(-h, h)];
-        Slab { outline, holes: Vec::new(), circles: Vec::new(), z: (0.0, 0.2) }
+        Slab { outline, holes: Vec::new(), circles: Vec::new(), z: (0.0, 0.2), slope: None }
     }
 
     #[test]

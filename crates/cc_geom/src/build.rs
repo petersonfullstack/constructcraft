@@ -275,6 +275,39 @@ pub struct FoundationGeom {
     pub holes: Vec<Vec<DVec2>>,
     /// A pile cap's frame, plan and piles (`None` for other foundations).
     pub cap: Option<crate::pile::CapGeom>,
+    /// A pad's sloping top (`None` for a flat one).
+    pub taper: Option<PadTop>,
+}
+
+/// The top of a tapered pad.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PadTop {
+    /// The flat at the top, corner by corner over those of the footprint.
+    pub outline: Vec<DVec2>,
+    /// Elevation the straight sides end at.
+    pub edge: f64,
+    pub volume: f64,
+}
+
+impl PadTop {
+    /// The body of a pad: straight sides from `z0`, then sloping to `z1`.
+    fn add_to(&self, s: &mut Solid, footprint: &[DVec2], (z0, z1): (f64, f64)) {
+        let up = |ring: &[DVec2], z: f64| ring.iter().map(|p| p.extend(z)).collect::<Vec<_>>();
+        let n = footprint.len();
+        if n < 3 || self.outline.len() != n {
+            return;
+        }
+        let mut faces = vec![up(&self.outline, z1), up(footprint, z0).into_iter().rev().collect()];
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let ring = |p: &[DVec2], q: &[DVec2], a: f64, b: f64| {
+                vec![p[i].extend(a), p[j].extend(a), q[j].extend(b), q[i].extend(b)]
+            };
+            faces.push(ring(footprint, footprint, z0, self.edge));
+            faces.push(ring(footprint, &self.outline, self.edge, z1));
+        }
+        s.add_polygons(faces);
+    }
 }
 
 impl FoundationGeom {
@@ -296,9 +329,10 @@ impl FoundationGeom {
 
     /// Volume, exact for arc strips, haunched strips and slabs drawn with curves.
     pub fn volume(&self) -> f64 {
-        match self.body() {
-            Some(body) => body.volume(),
-            None => self.area() * (self.z_range.1 - self.z_range.0),
+        match (self.body(), &self.taper) {
+            (Some(body), _) => body.volume(),
+            (None, Some(taper)) => taper.volume,
+            (None, None) => self.area() * (self.z_range.1 - self.z_range.0),
         }
     }
 }
@@ -796,6 +830,7 @@ impl ModelGeometry {
                     strip: None,
                     holes: loops.collect(),
                     cap: Some(cap),
+                    taper: None,
                 };
                 self.foundations.insert(e.id, g);
                 continue;
@@ -830,6 +865,14 @@ impl ModelGeometry {
                 }
             };
             let drawn_area = f.sketch.as_ref().filter(|s| s.is_curved()).and_then(|_| f.slab_area());
+            let taper = match (&f.shape, data.pad_taper()) {
+                (cc_core::FoundationShape::Pad { position, rotation_deg }, Some(t)) => Some(PadTop {
+                    outline: rect_outline(t.top_width, t.top_length, *position, *rotation_deg),
+                    edge: z_range.0 + t.edge,
+                    volume: t.volume(*width, *length, *thickness),
+                }),
+                _ => None,
+            };
             let g = FoundationGeom {
                 element: e.id,
                 footprint,
@@ -839,6 +882,7 @@ impl ModelGeometry {
                 strip: None,
                 holes: Vec::new(),
                 cap: None,
+                taper,
             };
             self.foundations.insert(e.id, g);
         }
@@ -860,6 +904,7 @@ impl ModelGeometry {
                 strip: Some(g),
                 holes: Vec::new(),
                 cap: None,
+                taper: None,
             };
             self.foundations.insert(geom.element, geom);
         }
@@ -868,11 +913,12 @@ impl ModelGeometry {
             let material = project.element_type(e.type_id).map_or("", |t| t.main_material());
             let mut s = Solid::of_material(*id, Category::Foundation, project, material);
             let (z0, z1) = g.z_range;
-            match (g.body(), &g.arc, &g.cap) {
-                (Some(body), _, _) => body.add_to(&mut s),
-                (None, Some(arc), _) => arc.add_to(&mut s, z0, z1),
-                (None, None, Some(cap)) => cap.add_to(&mut s, z0, z1),
-                (None, None, None) => s.add_prism(&g.footprint, |_| z0, |_| z1),
+            match (g.body(), &g.arc, &g.cap, &g.taper) {
+                (Some(body), ..) => body.add_to(&mut s),
+                (None, Some(arc), ..) => arc.add_to(&mut s, z0, z1),
+                (None, None, Some(cap), _) => cap.add_to(&mut s, z0, z1),
+                (None, None, None, Some(taper)) => taper.add_to(&mut s, &g.footprint, g.z_range),
+                (None, None, None, None) => s.add_prism(&g.footprint, |_| z0, |_| z1),
             }
             if !s.faces.is_empty() {
                 self.solids.push(s);
@@ -1579,13 +1625,15 @@ impl ModelGeometry {
                         })
                         .filter(|o| o.len() >= 3)
                         .collect();
+                    // A sloping slab is as thick across it as a level one.
+                    let (above, deep) = (|p| top + f.rise(p), thk * f.stretch());
                     if holes.is_empty() {
-                        s.add_prism(&f.boundary, |_| top - thk, |_| top);
+                        s.add_prism(&f.boundary, |p| above(p) - deep, above);
                     } else {
-                        s.add_prism_with_holes(&polygon::ccw(&f.boundary), &holes, |_| top - thk, |_| top);
+                        s.add_prism_with_holes(&polygon::ccw(&f.boundary), &holes, |p| above(p) - deep, above);
                     }
                     if f.sketch.as_ref().is_some_and(|k| k.is_curved()) {
-                        self.curved_volumes.insert(e.id, f.area() * thk);
+                        self.curved_volumes.insert(e.id, f.area() * deep);
                     }
                 }
                 ElementKind::Ceiling(c) => {

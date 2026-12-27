@@ -58,11 +58,11 @@ pub enum AnchorArg {
 
 /// The anchorage `anchor` asks for (none for none or `false`), its bars
 /// bending as `hook` says (`auto` by default).
-pub(crate) fn anchorage(anchor: Option<&AnchorArg>, hook: Option<&str>) -> Result<Option<Anchorage>> {
+pub(crate) fn anchorage(anchor: Option<&AnchorArg>, hook: Option<&str>, leg: Option<f64>) -> Result<Option<Anchorage>> {
     let length = match anchor {
         None | Some(AnchorArg::On(false)) => {
-            if hook.is_some() {
-                return Err(EngineError::invalid("`anchor_hook` goes with `anchor`"));
+            if hook.is_some() || leg.is_some() {
+                return Err(EngineError::invalid("`anchor_hook` and `anchor_leg` go with `anchor`"));
             }
             return Ok(None);
         }
@@ -74,10 +74,10 @@ pub(crate) fn anchorage(anchor: Option<&AnchorArg>, hook: Option<&str>) -> Resul
         Some(code) => AnchorHook::from_code(code)
             .ok_or_else(|| EngineError::invalid(format!("anchor_hook must be none, down, up or auto, not '{code}'")))?,
     };
-    let out = Anchorage { length, hook };
+    let out = Anchorage { length, hook, leg };
     if !out.is_valid() {
         return Err(EngineError::invalid(format!(
-            "anchor must be true, false or {} to {} bar diameters",
+            "anchor must be true, false or {} to {} bar diameters, and anchor_leg 8 to 100",
             Anchorage::MIN_LENGTH,
             Anchorage::MAX_LENGTH
         )));
@@ -88,7 +88,12 @@ pub(crate) fn anchorage(anchor: Option<&AnchorArg>, hook: Option<&str>) -> Resul
 /// The bars of a column face by face: `counts` (one per face of its
 /// section, corners included), or as many on every face as keep them
 /// `spacing` apart.
-fn face_bars(p: &Project, host: ElementId, counts: Option<&[u32]>, spacing: Option<f64>) -> Result<Vec<FaceBars>> {
+pub(crate) fn face_bars(
+    p: &Project,
+    host: ElementId,
+    counts: Option<&[u32]>,
+    spacing: Option<f64>,
+) -> Result<Vec<FaceBars>> {
     if counts.is_none() && spacing.is_none() {
         return Ok(Vec::new());
     }
@@ -402,6 +407,10 @@ pub struct RebarCreate {
     /// `none` (straight to the far face less the cover). Side bars never bend.
     #[serde(default)]
     pub anchor_hook: Option<String>,
+    /// With `anchor`: the leg of the hooks, bar diameters, 8 to 100, measured to the line of the
+    /// bar (default: what the bar is short of the anchorage length).
+    #[serde(default)]
+    pub anchor_leg: Option<f64>,
     /// Columns, `stirrups`: several closed stirrups that overlap, one around each of the
     /// rectangles the section is made of (two in an L or a T, three in a U), instead of one
     /// following the whole outline. The section must have only square corners.
@@ -554,7 +563,7 @@ impl Command for RebarCreate {
         };
         let lap_at_joins = beam && layout.runs_along() && self.lap_at_joins.unwrap_or(false);
         // Anchorage into the supports: a beam's bars along it.
-        let anchorage = anchorage(self.anchor.as_ref(), self.anchor_hook.as_deref())?;
+        let anchorage = anchorage(self.anchor.as_ref(), self.anchor_hook.as_deref(), self.anchor_leg)?;
         if anchorage.is_some() && !(beam && Anchorage::fits(&layout)) {
             return Err(EngineError::invalid("`anchor` goes with the top, bottom and side bars of a beam"));
         }
@@ -683,6 +692,10 @@ pub struct RebarTypical {
     /// anchorage: `auto` (default: top bars down, bottom bars up), `down`, `up` or `none`.
     #[serde(default)]
     pub anchor_hook: Option<String>,
+    /// With `anchor`: the leg of the hooks, bar diameters, 8 to 100, measured to the line of the
+    /// bar (default: what the bar is short of the anchorage length).
+    #[serde(default)]
+    pub anchor_leg: Option<f64>,
 }
 
 impl Command for RebarTypical {
@@ -707,7 +720,7 @@ impl Command for RebarTypical {
         let [cover, spacing, main_bar, top_bar, stirrup_bar] = p.defaults().rebar;
         let (main, top, ties) = (bar_type(p, main_bar)?, bar_type(p, top_bar)?, bar_type(p, stirrup_bar)?);
         let hooks = stirrup_hooks(self.hook, self.tail)?;
-        let anchorage = anchorage(self.anchor.as_ref(), self.anchor_hook.as_deref())?;
+        let anchorage = anchorage(self.anchor.as_ref(), self.anchor_hook.as_deref(), self.anchor_leg)?;
         let mut todo = Vec::new();
         let mut skipped = 0;
         for (id, beam) in hosts {

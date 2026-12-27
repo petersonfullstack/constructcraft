@@ -692,6 +692,7 @@ fn this_programs_pads_and_strips_come_back_native() {
             material: "Concreto".into(),
             haunch: None,
             pile_cap: None,
+            taper: None,
         };
         let name = format!("{kind:?} {width} x {length}");
         p.types.insert(

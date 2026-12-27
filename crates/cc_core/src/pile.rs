@@ -184,6 +184,36 @@ pub struct PileCapRef {
     pub index: u32,
 }
 
+/// The widened base of a round pile: a foot `foot` high as wide as the bell,
+/// then a cone that narrows to the shaft `height` above the pile's toe.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PileBell {
+    pub diameter: f64,
+    pub height: f64,
+    pub foot: f64,
+}
+
+impl PileBell {
+    /// Whether the values make a base for a shaft `shaft` wide.
+    pub fn fits(&self, shaft: f64) -> bool {
+        self.diameter.is_finite()
+            && self.diameter > shaft + 1e-6
+            && self.diameter <= 20.0
+            && self.foot.is_finite()
+            && self.foot >= 0.0
+            && self.height.is_finite()
+            && self.height > self.foot + 1e-6
+            && self.height <= 20.0
+    }
+
+    /// The volume the bell adds to a shaft `shaft` wide.
+    pub fn extra_volume(&self, shaft: f64) -> f64 {
+        let (r, s) = (self.diameter / 2.0, shaft / 2.0);
+        let cone = (self.height - self.foot) * (r * r + r * s + s * s) / 3.0;
+        std::f64::consts::PI * (self.foot * r * r + cone - self.height * s * s)
+    }
+}
+
 /// A pile (see the module documentation).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Pile {

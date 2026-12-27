@@ -770,12 +770,46 @@ pub struct Floor {
     /// A structural slab: one that takes reinforcement.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub structural: bool,
+    /// A sloping slab: how much its top rises along the plan's X and Y, meters
+    /// per meter, from the first point of its boundary, which stands at
+    /// `height_offset` (none: level).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slope: Option<DVec2>,
 }
 
 impl Floor {
+    /// Steepest slab, meters per meter.
+    pub const MAX_SLOPE: f64 = 2.0;
+
+    pub fn slope_is_valid(slope: DVec2) -> bool {
+        slope.is_finite() && slope.length() <= Self::MAX_SLOPE
+    }
+
+    /// How much higher than `height_offset` its top is at a point in plan.
+    pub fn rise(&self, p: DVec2) -> f64 {
+        match (self.slope, self.boundary.first()) {
+            (Some(s), Some(from)) => s.dot(p - *from),
+            _ => 0.0,
+        }
+    }
+
+    /// How much longer a line up the slope is than its plan, and a vertical
+    /// cut than the slab's thickness.
+    pub fn stretch(&self) -> f64 {
+        self.slope.map_or(1.0, |s| (1.0 + s.length_squared()).sqrt())
+    }
+
     /// A floor over `boundary` with no openings.
     pub fn new(boundary: Vec<DVec2>, height_offset: f64) -> Self {
-        Self { boundary, height_offset, openings: Vec::new(), cuts: Vec::new(), sketch: None, structural: false }
+        Self {
+            boundary,
+            height_offset,
+            openings: Vec::new(),
+            cuts: Vec::new(),
+            sketch: None,
+            structural: false,
+            slope: None,
+        }
     }
 
     /// Its openings and the shafts' cuts.
@@ -2094,22 +2128,29 @@ pub struct Splice {
     /// (see [`Rebar::column_pieces`]); beams stagger their own way.
     #[serde(default, skip_serializing_if = "Stagger::is_none")]
     pub stagger: Stagger,
+    /// Along a beam or in a slab, one bar in how many is spliced at the same
+    /// place: 2 (as always: every other bar), up to [`Splice::MAX_GROUPS`],
+    /// or 1 for all of them together.
+    #[serde(default = "two_legs", skip_serializing_if = "is_two_legs")]
+    pub groups: u32,
 }
 
 impl Splice {
     /// Shortest stock length and lap accepted, meters.
     pub const MIN_LENGTH: f64 = 1.0;
     pub const MIN_LAP: f64 = 0.05;
+    /// Most groups the splices are shared among.
+    pub const MAX_GROUPS: u32 = 10;
 
     /// Whole bars past `max_length` lapping by `lap`, not staggered.
     pub fn new(max_length: f64, lap: f64) -> Splice {
-        Splice { max_length, lap, stagger: Stagger::None }
+        Splice { max_length, lap, stagger: Stagger::None, groups: 2 }
     }
 
     /// Usable: finite, a stock of at least [`Self::MIN_LENGTH`] and a lap
     /// from [`Self::MIN_LAP`] to half the stock, and a usable stagger.
     pub fn is_valid(&self) -> bool {
-        self.lengths_are_valid() && self.stagger_is_valid()
+        self.lengths_are_valid() && self.stagger_is_valid() && (1..=Self::MAX_GROUPS).contains(&self.groups)
     }
 
     /// The stock and the lap alone are usable (see [`Self::is_valid`]).
@@ -2154,8 +2195,10 @@ impl Splice {
 
     /// The pieces of bar number `index` of a set, `length` long: `(from,
     /// to)` along it. A bar within the stock length is one piece; a longer
-    /// one is cut in the fewest equal pieces, and odd bars are cut half a
-    /// piece off the even ones so that neighbours never splice together.
+    /// one is cut in the fewest equal pieces, and each bar of a group of
+    /// `groups` is cut that part of a piece further on than the one before it
+    /// (half a piece for the usual two), so that neighbours never splice
+    /// together.
     pub fn pieces(&self, length: f64, index: usize) -> Vec<(f64, f64)> {
         if !self.lengths_are_valid() || !length.is_finite() || length <= self.max_length + 1e-9 {
             return vec![(0.0, length)];
@@ -2164,7 +2207,8 @@ impl Splice {
         let n = self.piece_count(length, 0.0);
         let pitch = (length - self.lap) / n;
         let n = n as usize;
-        let shift = if index % 2 == 1 { pitch * 0.5 } else { 0.0 };
+        let groups = self.groups.clamp(1, Self::MAX_GROUPS) as usize;
+        let shift = pitch * (index % groups) as f64 / groups as f64;
         let mut cuts: Vec<f64> = (0..n).map(|i| shift + pitch * i as f64).collect();
         if shift > 0.0 {
             cuts.insert(0, 0.0);
@@ -2231,12 +2275,17 @@ pub struct Anchorage {
     pub length: f64,
     #[serde(default)]
     pub hook: AnchorHook,
+    /// The leg of every hook, bar diameters, measured to the line of the bar
+    /// (none: what the bar is short of `length`). Codes give a hook one
+    /// length and a shorter anchorage for it, not the rest of a straight one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leg: Option<f64>,
 }
 
 impl Default for Anchorage {
     /// 40 bar diameters, hooked where they do not fit.
     fn default() -> Self {
-        Self { length: Self::DEFAULT_LENGTH, hook: AnchorHook::Auto }
+        Self { length: Self::DEFAULT_LENGTH, hook: AnchorHook::Auto, leg: None }
     }
 }
 
@@ -2256,9 +2305,12 @@ impl Anchorage {
         Self::DEFAULT_LENGTH
     }
 
-    /// Whether the length is finite and from [`Self::MIN_LENGTH`] to [`Self::MAX_LENGTH`].
+    /// Whether the length is finite and from [`Self::MIN_LENGTH`] to
+    /// [`Self::MAX_LENGTH`], and the leg from [`Self::MIN_HOOK`] to the same.
     pub fn is_valid(&self) -> bool {
-        self.length.is_finite() && (Self::MIN_LENGTH..=Self::MAX_LENGTH).contains(&self.length)
+        self.length.is_finite()
+            && (Self::MIN_LENGTH..=Self::MAX_LENGTH).contains(&self.length)
+            && self.leg.is_none_or(|l| (Self::MIN_HOOK..=Self::MAX_LENGTH).contains(&l))
     }
 
     /// Whether a set of `layout` may be anchored: a beam's longitudinal or side bars.
@@ -2319,6 +2371,9 @@ pub struct Rebar {
     /// project's marking gives their shape (see [`crate::bar_marks`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bar_mark: Option<String>,
+    /// The part of the host the set takes (none: all of it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<crate::Placement>,
 }
 
 fn two_legs() -> u32 {
@@ -2356,6 +2411,7 @@ impl Rebar {
             lifts: Vec::new(),
             partition: String::new(),
             bar_mark: None,
+            placement: None,
         }
     }
 
@@ -2373,6 +2429,7 @@ impl Rebar {
             && self.cover >= 0.0
             && Self::lifts_are_valid(&self.lifts)
             && texts_fit(&self.partition, self.bar_mark.as_deref())
+            && self.placement.as_ref().is_none_or(crate::Placement::is_valid)
     }
 
     /// The pieces `(from, to)` of a vertical bar of a column `height` high

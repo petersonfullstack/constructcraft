@@ -1193,6 +1193,7 @@ impl<'a> Importer<'a> {
             material,
             haunch: None,
             pile_cap: Some(layout),
+            taper: None,
         });
         if !pile_type.trim().is_empty() {
             self.cap_types.push((type_id, pile_type));
@@ -1264,6 +1265,7 @@ impl<'a> Importer<'a> {
             material,
             haunch,
             pile_cap: None,
+            taper: None,
         });
         for (start, end, bulge) in pieces {
             let strip = Foundation::new(FoundationShape::Strip { start, end, bulge }, top - elevation);
@@ -1311,6 +1313,7 @@ impl<'a> Importer<'a> {
                 material,
                 haunch: None,
                 pile_cap: None,
+                taper: None,
             },
         );
         let rotation_deg = x.y.atan2(x.x).to_degrees();
@@ -1471,6 +1474,7 @@ impl<'a> Importer<'a> {
             material,
             haunch: None,
             pile_cap: Some(cap),
+            taper: None,
         });
         let foundation = Foundation::new(FoundationShape::Pad { position, rotation_deg }, z1 - elevation);
         let element = self.add_element(id, e, level, type_id, self.mark(e), ElementKind::Foundation(foundation));
@@ -1557,6 +1561,7 @@ impl<'a> Importer<'a> {
             section,
             kind,
             material,
+            bell: None,
         });
         let pile =
             Pile { position: center, rotation_deg, cut_off: z1 - elevation, toe: z0 - elevation, embedment, cap: None };
@@ -3318,6 +3323,7 @@ impl<'a> Importer<'a> {
                 material,
                 haunch: None,
                 pile_cap: None,
+                taper: None,
             },
         );
         // The circles and arcs of its profile, so a round raft keeps its true area and volume.

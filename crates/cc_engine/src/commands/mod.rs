@@ -71,6 +71,7 @@ pub mod property_line;
 pub mod query;
 pub mod ramp;
 pub mod rebar;
+pub mod rebar_place;
 pub mod region;
 pub mod render;
 pub mod revisions;

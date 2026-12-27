@@ -176,6 +176,7 @@ mod tests {
             section,
             z_range: (-12.0, 0.0),
             cap: None,
+            bell: None,
         }
     }
 

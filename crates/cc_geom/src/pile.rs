@@ -29,6 +29,8 @@ pub struct PileGeom {
     pub z_range: (f64, f64),
     /// The pile cap it belongs to.
     pub cap: Option<ElementId>,
+    /// The widened base.
+    pub bell: Option<cc_core::pile::PileBell>,
 }
 
 impl PileGeom {
@@ -39,7 +41,7 @@ impl PileGeom {
 
     /// Exact volume.
     pub fn volume(&self) -> f64 {
-        self.section.area() * self.length()
+        self.section.area() * self.length() + self.bell.map_or(0.0, |b| b.extra_volume(self.section.size()))
     }
 
     /// Plan outline, counter-clockwise (a circle as chords).
@@ -57,7 +59,13 @@ impl PileGeom {
     pub fn add_to(&self, s: &mut Solid) {
         let (z0, z1) = self.z_range;
         match self.section {
-            PileSection::Round { diameter } => add_cylinder(s, self.position, diameter / 2.0, z0, z1),
+            PileSection::Round { diameter } => match self.bell {
+                Some(b) => {
+                    let (r, wide) = (diameter / 2.0, b.diameter / 2.0);
+                    add_turned(s, self.position, &[(wide, z0), (wide, z0 + b.foot), (r, z0 + b.height), (r, z1)]);
+                }
+                None => add_cylinder(s, self.position, diameter / 2.0, z0, z1),
+            },
             PileSection::Square { .. } => s.add_prism(&self.outline(), |_| z0, |_| z1),
         }
     }
@@ -65,7 +73,7 @@ impl PileGeom {
 
 /// The pile `e` in the world (`None` when its type is no pile type or it has no length).
 pub fn pile_geom(project: &Project, e: &cc_core::Element, p: &cc_core::pile::Pile) -> Option<PileGeom> {
-    let cc_core::TypeData::Pile { section, .. } = project.element_type(e.type_id)?.data else { return None };
+    let cc_core::TypeData::Pile { section, bell, .. } = project.element_type(e.type_id)?.data else { return None };
     let level = project.level_elevation(e.level);
     let z_range = (level + p.toe, level + p.cut_off);
     let ok = section.is_valid() && p.is_valid() && z_range.1 - z_range.0 > 1e-6;
@@ -76,6 +84,8 @@ pub fn pile_geom(project: &Project, e: &cc_core::Element, p: &cc_core::pile::Pil
         section,
         z_range,
         cap: p.cap.map(|c| c.cap),
+        // Only a pile longer than its bell has one.
+        bell: bell.filter(|b| b.fits(section.size()) && b.height < z_range.1 - z_range.0),
     })
 }
 
@@ -176,6 +186,31 @@ pub(crate) fn add_cylinder(s: &mut Solid, center: DVec2, radius: f64, z0: f64, z
         let (a, b) = (ring[i], ring[(i + 1) % n]);
         let out = ((a + b) * 0.5 - center).normalize_or_zero();
         s.faces.push(side(a, b, z0, z1, out));
+    }
+}
+
+/// A body turned around a vertical axis: `(radius, elevation)` from its
+/// bottom to its top, flat at both ends, the sides as smooth facets.
+fn add_turned(s: &mut Solid, center: DVec2, outline: &[(f64, f64)]) {
+    let n = circle_segments();
+    let rings: Vec<(Vec<DVec2>, f64)> = outline.iter().map(|(r, z)| (circle(center, *r, n), *z)).collect();
+    let (Some(low), Some(high)) = (rings.first(), rings.last()) else { return };
+    s.faces.push(Face::new(high.0.iter().map(|p| lift(*p, high.1)).collect(), DVec3::Z));
+    s.faces.push(Face::new(low.0.iter().rev().map(|p| lift(*p, low.1)).collect(), -DVec3::Z));
+    for (pair, radii) in rings.windows(2).zip(outline.windows(2)) {
+        let [(a, za), (b, zb)] = pair else { continue };
+        let (fall, rise) = (radii[0].0 - radii[1].0, zb - za);
+        if rise <= 1e-9 {
+            continue;
+        }
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let out = ((a[i] + a[j]) * 0.5 - center).normalize_or_zero();
+            let normal = (out * rise).extend(fall).normalize_or_zero();
+            let mut f = Face::new(vec![lift(a[i], *za), lift(a[j], *za), lift(b[j], *zb), lift(b[i], *zb)], normal);
+            f.smooth = true;
+            s.faces.push(f);
+        }
     }
 }
 

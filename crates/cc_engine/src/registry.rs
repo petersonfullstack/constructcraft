@@ -280,6 +280,7 @@ registry![
         rebar::RebarCreate,
         rebar::RebarTypical,
         rebar::RebarCopy,
+        rebar_place::RebarPlace,
         wall_rebar::WallRebarCreate,
         slab_rebar::SlabRebarCreate,
         strip_rebar::StripRebarCreate,

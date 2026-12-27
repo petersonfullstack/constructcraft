@@ -491,7 +491,7 @@ fn anchorages_are_checked_edited_and_repaired() {
     let mut file = s.project().clone();
     for (set, length) in [(bottom, 500.0), (col_bars, 40.0), (off, f64::NAN)] {
         if let Some(ElementKind::Rebar(r)) = file.elements.get_mut(&set).map(|e| &mut e.kind) {
-            r.anchorage = Some(Anchorage { length, hook: AnchorHook::Down });
+            r.anchorage = Some(Anchorage { length, hook: AnchorHook::Down, leg: None });
         }
     }
     let text = cc_core::to_ron(&file).unwrap();
@@ -524,10 +524,32 @@ fn the_typical_reinforcement_takes_the_anchorage() {
     run(&mut s, "rebar_typical", json!({"elements": [b.0, c.0], "anchor": 30, "anchor_hook": "none"}));
     let p = s.project();
     let anchored: Vec<_> = p.rebar_of(b).filter(|(_, r)| r.anchorage.is_some()).map(|(_, r)| r.anchorage).collect();
-    assert_eq!(anchored, vec![Some(Anchorage { length: 30.0, hook: AnchorHook::None }); 2]);
+    assert_eq!(anchored, vec![Some(Anchorage { length: 30.0, hook: AnchorHook::None, leg: None }); 2]);
     assert!(p.rebar_of(c).all(|(_, r)| r.anchorage.is_none()));
     // Without it, nothing changes.
     let d = beam(&mut s, [0.0, 5.0], [6.0, 5.0]);
     run(&mut s, "rebar_typical", json!({"elements": [d.0]}));
     assert!(s.project().rebar_of(d).all(|(_, r)| r.anchorage.is_none()));
+}
+
+/// A leg of its own length: the hook is what the code asks for, not the rest
+/// of a straight anchorage.
+#[test]
+fn a_hook_takes_the_leg_it_is_given() {
+    let mut s = session();
+    let p20 = column_type(&mut s, 0.2);
+    column(&mut s, &p20, 0.0, 0.0, 0.0);
+    column(&mut s, &p20, 6.0, 0.0, 0.0);
+    let b = beam(&mut s, [0.0, 0.0], [6.0, 0.0]);
+    let rest = set(&mut s, b, "bottom", json!({"anchor": 40}));
+    let own = set(&mut s, b, "bottom", json!({"anchor": 40, "anchor_leg": 12}));
+    // 5.8 m between the faces and 0.175 m into each column; legs of 0.4 - 0.175, or 0.12.
+    let run_of = 5.8 + 2.0 * 0.175;
+    assert!(close(bars(&mut s, rest)[0].length(), run_of + 2.0 * 0.225));
+    assert!(close(bars(&mut s, own)[0].length(), run_of + 2.0 * 0.12));
+    for args in [json!({"anchor": 40, "anchor_leg": 5}), json!({"anchor_leg": 12})] {
+        let mut all = json!({"host": b.0, "layout": "bottom"});
+        all.as_object_mut().unwrap().extend(args.as_object().unwrap().clone());
+        assert_eq!(fails(&mut s, "rebar_create", all), ErrorCode::InvalidArguments);
+    }
 }
