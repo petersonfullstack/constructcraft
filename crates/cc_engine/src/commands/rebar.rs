@@ -58,11 +58,16 @@ pub enum AnchorArg {
 
 /// The anchorage `anchor` asks for (none for none or `false`), its bars
 /// bending as `hook` says (`auto` by default).
-pub(crate) fn anchorage(anchor: Option<&AnchorArg>, hook: Option<&str>, leg: Option<f64>) -> Result<Option<Anchorage>> {
+pub(crate) fn anchorage(
+    anchor: Option<&AnchorArg>,
+    hook: Option<&str>,
+    leg: Option<f64>,
+    over: Option<f64>,
+) -> Result<Option<Anchorage>> {
     let length = match anchor {
         None | Some(AnchorArg::On(false)) => {
-            if hook.is_some() || leg.is_some() {
-                return Err(EngineError::invalid("`anchor_hook` and `anchor_leg` go with `anchor`"));
+            if hook.is_some() || leg.is_some() || over.is_some() {
+                return Err(EngineError::invalid("`anchor_hook`, `anchor_leg` and `anchor_over` go with `anchor`"));
             }
             return Ok(None);
         }
@@ -74,10 +79,10 @@ pub(crate) fn anchorage(anchor: Option<&AnchorArg>, hook: Option<&str>, leg: Opt
         Some(code) => AnchorHook::from_code(code)
             .ok_or_else(|| EngineError::invalid(format!("anchor_hook must be none, down, up or auto, not '{code}'")))?,
     };
-    let out = Anchorage { length, hook, leg };
+    let out = Anchorage { length, hook, leg, over };
     if !out.is_valid() {
         return Err(EngineError::invalid(format!(
-            "anchor must be true, false or {} to {} bar diameters, and anchor_leg 8 to 100",
+            "anchor must be true, false or {} to {} bar diameters, anchor_leg 8 to 100 and anchor_over 0.05 to 10 m",
             Anchorage::MIN_LENGTH,
             Anchorage::MAX_LENGTH
         )));
@@ -350,8 +355,8 @@ pub(crate) fn splice(
 /// 5 cm), counted in their length and weight.
 ///
 /// With `anchor`, a beam's top, bottom and side bars run on into the
-/// columns and pile caps its ends frame into (along an arc beam, on their
-/// own circles): up to the support's far face less the cover, at most the
+/// columns, the pile caps and the beams that carry its ends (along an arc
+/// beam, on their own circles): up to the support's far face less the cover, at most the
 /// anchorage length past its near face. Where that does not fit, top and
 /// bottom bars end in a 90° hook (`anchor_hook`) whose leg makes up the
 /// anchorage (at least 8 bar diameters, inside the support's height less
@@ -391,11 +396,13 @@ pub struct RebarCreate {
     /// Beams, bars along the beam: run them half a lap past each end joined to another
     /// beam that carries on in the same line (the beams of a ring), so the bars of the
     /// two lap there (default false: they stop the cover short of the end). The lap is `lap`,
-    /// or 40 bar diameters where bars are kept whole (`max_length` 0).
+    /// or 40 bar diameters where bars are kept whole (`max_length` 0). Columns, `perimeter`: the
+    /// bars run a lap past the top, into the column that stands on this one, or stop the cover
+    /// short of it where none does.
     #[serde(default)]
     pub lap_at_joins: Option<bool>,
-    /// Beams, `top`, `bottom` and `sides`: anchor the bars into the columns and pile caps the
-    /// beam's ends frame into: `true` for 40 bar diameters past the support's near face, or the
+    /// Beams, `top`, `bottom` and `sides`: anchor the bars into the columns, pile caps and
+    /// beams that carry the beam's ends: `true` for 40 bar diameters past the support's near face, or the
     /// anchorage length in bar diameters, 10 to 100 (default false: the bars stop the cover short
     /// of the ends). Where another beam carries on in line beyond the support, the bars of the
     /// two lap inside it by `lap` (40 bar diameters where bars are kept whole). At an end joined to
@@ -411,6 +418,11 @@ pub struct RebarCreate {
     /// bar (default: what the bar is short of the anchorage length).
     #[serde(default)]
     pub anchor_leg: Option<f64>,
+    /// With `anchor`: how much the bars of two beams in line lap over the support between them,
+    /// meters, 0.05 to 10, running on past its faces where it is not that deep (default: by
+    /// `lap`, and never past the support's far face).
+    #[serde(default)]
+    pub anchor_over: Option<f64>,
     /// Columns, `stirrups`: several closed stirrups that overlap, one around each of the
     /// rectangles the section is made of (two in an L or a T, three in a U), instead of one
     /// following the whole outline. The section must have only square corners.
@@ -559,11 +571,14 @@ impl Command for RebarCreate {
         // Bars along a beam are spliced past the stock length; a column's only in the lifts asked for.
         let splice = match (layout.runs_along(), beam, self.max_length) {
             (true, true, _) | (true, false, Some(_)) => splice(p, type_id, self.max_length, self.lap)?,
+            // The lap of a column's bars into the next one is kept with them.
+            (true, false, None) if self.lap_at_joins == Some(true) => splice(p, type_id, None, self.lap)?,
             _ => None,
         };
-        let lap_at_joins = beam && layout.runs_along() && self.lap_at_joins.unwrap_or(false);
+        let lap_at_joins = layout.runs_along() && self.lap_at_joins.unwrap_or(false);
         // Anchorage into the supports: a beam's bars along it.
-        let anchorage = anchorage(self.anchor.as_ref(), self.anchor_hook.as_deref(), self.anchor_leg)?;
+        let anchorage =
+            anchorage(self.anchor.as_ref(), self.anchor_hook.as_deref(), self.anchor_leg, self.anchor_over)?;
         if anchorage.is_some() && !(beam && Anchorage::fits(&layout)) {
             return Err(EngineError::invalid("`anchor` goes with the top, bottom and side bars of a beam"));
         }
@@ -720,7 +735,7 @@ impl Command for RebarTypical {
         let [cover, spacing, main_bar, top_bar, stirrup_bar] = p.defaults().rebar;
         let (main, top, ties) = (bar_type(p, main_bar)?, bar_type(p, top_bar)?, bar_type(p, stirrup_bar)?);
         let hooks = stirrup_hooks(self.hook, self.tail)?;
-        let anchorage = anchorage(self.anchor.as_ref(), self.anchor_hook.as_deref(), self.anchor_leg)?;
+        let anchorage = anchorage(self.anchor.as_ref(), self.anchor_hook.as_deref(), self.anchor_leg, None)?;
         let mut todo = Vec::new();
         let mut skipped = 0;
         for (id, beam) in hosts {

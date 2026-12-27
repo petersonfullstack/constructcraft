@@ -480,7 +480,12 @@ pub fn build_rebar(
                 };
                 let frame =
                     ColumnFrame { position: c.position, rotation_deg: c.rotation_deg, z: project.column_span(host, c) };
-                column_bars(&shape, &frame, r, d, ds, main.get(&r.host).copied())
+                let past = match r.lap_at_joins {
+                    true if stands_on(project, host, c, shape.size) => lap_of(r, d),
+                    true => -r.cover,
+                    false => 0.0,
+                };
+                column_bars(&shape, &frame, r, (d, ds), past, main.get(&r.host).copied())
             }
             _ => continue,
         };
@@ -512,6 +517,19 @@ fn carries_on(host: ElementId, end: usize, ends: &AxisEnds) -> bool {
     let Some((at, out)) = ends.get(&host).and_then(|e| e.get(end)).copied() else { return false };
     let others = ends.iter().filter(|(id, _)| **id != host).flat_map(|(_, e)| e.iter());
     others.into_iter().any(|(p, dir)| p.distance(at) <= JOINT_REACH && dir.dot(out) < -0.985)
+}
+
+/// Whether another column stands on the column `c` (the element `host`),
+/// whose section is `size`: its base at the top of this one, over it.
+fn stands_on(project: &Project, host: &cc_core::Element, c: &cc_core::Column, size: (f64, f64)) -> bool {
+    let top = project.column_span(host, c).1;
+    let reach = size.0.max(size.1) * 0.5;
+    project.elements.values().filter(|e| e.id != host.id).any(|e| match &e.kind {
+        ElementKind::Column(o) => {
+            o.position.distance(c.position) <= reach && (project.column_span(e, o).0 - top).abs() <= JOINT_REACH
+        }
+        _ => false,
+    })
 }
 
 /// Half the lap of the set `r` of bars `d` thick: its splices', else 40 diameters.
@@ -554,10 +572,13 @@ const IN_LINE: f64 = -0.985;
 /// and still run into it, meters.
 const SUPPORT_GAP: f64 = 0.02;
 
-/// The supports beams frame into (structural columns and pile caps), and the
-/// beam ends framed into each: what anchored bars run into.
+/// The supports beams frame into (structural columns, pile caps and the
+/// beams that carry them), and the beam ends framed into each: what anchored
+/// bars run into.
 #[derive(Default)]
 struct Supports {
+    /// What holds each beam at its start (0) and at its end (1).
+    held: BTreeMap<(ElementId, usize), ElementId>,
     /// Each support's plan outline and its bottom and top elevations.
     shapes: BTreeMap<ElementId, ColumnInput>,
     /// The beam ends framed into each support.
@@ -573,12 +594,27 @@ impl Supports {
         let mut out = Self::default();
         for g in beams.values() {
             let ends = [(g.start, -g.dir_at(0.0)), (g.end, g.dir_at(g.length))];
-            for (end, out_dir) in ends {
-                let BeamEnd::Column(support) = end else { continue };
+            for (k, (end, out_dir)) in ends.into_iter().enumerate() {
+                let support = match end {
+                    BeamEnd::Column(support) => support,
+                    BeamEnd::Beam => match carrier(beams, g, k == 1) {
+                        Some(main) => main.element,
+                        None => continue,
+                    },
+                    BeamEnd::Free => continue,
+                };
+                out.held.insert((g.element, k), support);
                 out.ends.entry(support).or_default().push((g.element, out_dir, g.z_bounds()));
-                if !out.shapes.contains_key(&support)
-                    && let Some(shape) = project.element(support).and_then(|e| crate::build::support_input(project, e))
-                {
+                if out.shapes.contains_key(&support) {
+                    continue;
+                }
+                let shape = match beams.get(&support) {
+                    Some(main) => {
+                        Some(ColumnInput { element: support, outline: main.outline(), z_range: main.z_bounds() })
+                    }
+                    None => project.element(support).and_then(|e| crate::build::support_input(project, e)),
+                };
+                if let Some(shape) = shape {
                     out.shapes.insert(support, shape);
                 }
             }
@@ -593,8 +629,8 @@ impl Supports {
         let Some(a) = r.anchorage.filter(|a| a.is_valid() && Anchorage::fits(&r.layout)) else { return [None, None] };
         let lap = lap_of(r, d);
         let z = g.z_bounds();
-        let end = |end: BeamEnd, out: DVec2| {
-            let BeamEnd::Column(support) = end else { return None };
+        let end = |k: usize, out: DVec2| {
+            let support = *self.held.get(&(g.element, k))?;
             let shape = self.shapes.get(&support).filter(|s| s.outline.len() >= 3)?;
             let in_line = self.ends.get(&support).is_some_and(|ends| {
                 ends.iter().any(|(id, dir, zr)| *id != g.element && dir.dot(out) < IN_LINE && overlaps(*zr, z))
@@ -607,11 +643,27 @@ impl Supports {
                 lap,
                 min_hook: Anchorage::MIN_HOOK * d,
                 leg: a.leg.map(|l| l * d),
+                clear: a.leg.map_or(0.0, |_| d / 2.0),
+                over: a.over,
                 hook: a.hook,
             })
         };
-        [end(g.start, -g.dir_at(0.0)), end(g.end, g.dir_at(g.length))]
+        [end(0, -g.dir_at(0.0)), end(1, g.dir_at(g.length))]
     }
+}
+
+/// The beam that carries the beam `g` at its start or its end: one that runs
+/// on past that point both ways, at a common depth.
+fn carrier<'a>(beams: &'a BTreeMap<ElementId, BeamGeom>, g: &BeamGeom, at_end: bool) -> Option<&'a BeamGeom> {
+    let at = g.world(if at_end { g.length } else { 0.0 }, 0.0);
+    beams.values().find(|main| {
+        let u = main.locate(at);
+        main.element != g.element
+            && u > main.start_ext.0.max(main.start_ext.1) + main.half
+            && u < main.end_ext.0.min(main.end_ext.1) - main.half
+            && main.world(u, 0.0).distance(at) <= main.half + SUPPORT_GAP
+            && overlaps(main.z_bounds(), g.z_bounds())
+    })
 }
 
 /// Whether two ranges of elevations overlap.
@@ -634,6 +686,10 @@ struct EndAnchor<'a> {
     hook: AnchorHook,
     /// The leg of every hook, when it is given.
     leg: Option<f64>,
+    /// What keeps the outside of such a leg, not its line, the cover clear of the far face.
+    clear: f64,
+    /// The lap over the support of the bars of two beams in line, when it is given.
+    over: Option<f64>,
 }
 
 /// The stretches `(from, to)` along the axis of the beam `g` where the bar
@@ -729,12 +785,13 @@ fn anchor_end(
     if !(room.is_finite() && room > 1e-6) {
         return None;
     }
-    let (reach, hook) = if anchor.in_line {
-        ((depth + anchor.lap) * 0.5, None)
-    } else {
-        (anchor.length, bend.filter(|_| anchor.length > room + 1e-9))
+    let (run, hook) = match (anchor.in_line, anchor.over) {
+        // The lap asked for, on past the support when it is not that deep.
+        (true, Some(over)) => ((depth + over) * 0.5, None),
+        (true, None) => (((depth + anchor.lap) * 0.5).min(room), None),
+        (false, _) if bend.is_some() && anchor.length > room + 1e-9 => ((room - anchor.clear).max(0.0), bend),
+        (false, _) => (anchor.length.min(room), None),
     };
-    let run = reach.min(room);
     let u = if at_end { near + run / scale } else { near - run / scale };
     // The bar lies within the support's height.
     let elevation = g.z_at(u).0 + z * g.stretch();
@@ -1372,12 +1429,15 @@ fn around_parity(shape: &ColumnShape, r: &Rebar, placed: &[FaceBar]) -> Vec<bool
 /// Bars of a column: vertical bars around the section over its height
 /// (cut in lifts by a splice), horizontal ties up the column following its
 /// outline, and cross-ties between the bars of its longitudinal set `main`.
+/// The vertical bars run `past` its top, into the column on it (or stop
+/// that short of it, when negative). `d` and `ds`
+/// are the diameters of the set's bars and of the column's stirrups.
 fn column_bars(
     shape: &ColumnShape,
     frame: &ColumnFrame,
     r: &Rebar,
-    d: f64,
-    ds: f64,
+    (d, ds): (f64, f64),
+    past: f64,
     main: Option<(&Rebar, f64)>,
 ) -> Vec<Bar> {
     let rot = DVec2::from_angle(frame.rotation_deg.to_radians());
@@ -1395,7 +1455,7 @@ fn column_bars(
             // given or equal ones under the stock length; with a stagger, every
             // other bar around the section is cut that much higher.
             let lap = lap_of(r, d);
-            let (base, top) = span.map_or((base, top), |(a, b)| (base + a, base + b));
+            let (base, top) = span.map_or((base, top + past), |(a, b)| (base + a, base + b));
             let plain = r.column_pieces(top - base, lap, false);
             let staggered = r.column_pieces(top - base, lap, true);
             let placed = shape.bars(r, d, ds);
@@ -1659,6 +1719,8 @@ mod tests {
             lap: 0.4,
             min_hook: 0.08,
             leg: None,
+            clear: 0.0,
+            over: None,
             hook: AnchorHook::Auto,
         }
     }

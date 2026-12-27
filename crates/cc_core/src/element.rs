@@ -2262,7 +2262,7 @@ impl AnchorHook {
 }
 
 /// The anchorage of a beam's longitudinal or side bars into the supports
-/// (structural columns, pile caps) its ends frame into: the bars run on into
+/// (structural columns, pile caps, main beams) its ends frame into: the bars run on into
 /// each support, up to its far face less the cover, for at most `length` bar
 /// diameters past its near face; where that is short of the length a bar
 /// bends by a 90° `hook` whose leg makes up the rest (at least
@@ -2278,14 +2278,21 @@ pub struct Anchorage {
     /// The leg of every hook, bar diameters, measured to the line of the bar
     /// (none: what the bar is short of `length`). Codes give a hook one
     /// length and a shorter anchorage for it, not the rest of a straight one.
+    /// The outside of such a leg stands the cover clear of the support's far
+    /// face; of one that makes up the rest, its line does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leg: Option<f64>,
+    /// How much the bars of two beams in line lap over the support between
+    /// them, meters, running on past its faces where it is not that deep
+    /// (none: by the lap of their splices, and never past the far face).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over: Option<f64>,
 }
 
 impl Default for Anchorage {
     /// 40 bar diameters, hooked where they do not fit.
     fn default() -> Self {
-        Self { length: Self::DEFAULT_LENGTH, hook: AnchorHook::Auto, leg: None }
+        Self { length: Self::DEFAULT_LENGTH, hook: AnchorHook::Auto, leg: None, over: None }
     }
 }
 
@@ -2297,6 +2304,8 @@ impl Anchorage {
     /// Shortest and longest anchorage, bar diameters.
     pub const MIN_LENGTH: f64 = 10.0;
     pub const MAX_LENGTH: f64 = 100.0;
+    /// Longest lap over a support, meters.
+    pub const MAX_OVER: f64 = 10.0;
     /// Shortest leg of a hook, bar diameters: the least straight end of a
     /// 90° hook.
     pub const MIN_HOOK: f64 = 8.0;
@@ -2311,6 +2320,7 @@ impl Anchorage {
         self.length.is_finite()
             && (Self::MIN_LENGTH..=Self::MAX_LENGTH).contains(&self.length)
             && self.leg.is_none_or(|l| (Self::MIN_HOOK..=Self::MAX_LENGTH).contains(&l))
+            && self.over.is_none_or(|l| (Splice::MIN_LAP..=Self::MAX_OVER).contains(&l))
     }
 
     /// Whether a set of `layout` may be anchored: a beam's longitudinal or side bars.
@@ -2339,12 +2349,15 @@ pub struct Rebar {
     /// footing or a beam) run half a lap past each end where another host
     /// carries on in the same line, as the walls of a cylinder or the
     /// strips of a ring footing do: the bars of the two then lap by a
-    /// whole one at the joint, instead of meeting end to end.
+    /// whole one at the joint, instead of meeting end to end. The vertical
+    /// bars of a column run a whole lap up into the column that stands on it,
+    /// or stop the cover short of its top where none does.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lap_at_joins: bool,
-    /// A beam's longitudinal or side bars run into the columns and pile caps
-    /// its ends frame into (none: they stop the cover short of its ends).
-    /// At an end joined to another beam `lap_at_joins` applies instead.
+    /// A beam's longitudinal or side bars run into the columns, the pile caps
+    /// and the beams that carry its ends (none: they stop the cover short of
+    /// them). At an end that meets another beam's end `lap_at_joins` applies
+    /// instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchorage: Option<Anchorage>,
     /// A column's stirrups as several closed rectangles that overlap, one

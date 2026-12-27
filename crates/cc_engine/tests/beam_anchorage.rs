@@ -491,7 +491,7 @@ fn anchorages_are_checked_edited_and_repaired() {
     let mut file = s.project().clone();
     for (set, length) in [(bottom, 500.0), (col_bars, 40.0), (off, f64::NAN)] {
         if let Some(ElementKind::Rebar(r)) = file.elements.get_mut(&set).map(|e| &mut e.kind) {
-            r.anchorage = Some(Anchorage { length, hook: AnchorHook::Down, leg: None });
+            r.anchorage = Some(Anchorage { length, hook: AnchorHook::Down, leg: None, over: None });
         }
     }
     let text = cc_core::to_ron(&file).unwrap();
@@ -524,7 +524,7 @@ fn the_typical_reinforcement_takes_the_anchorage() {
     run(&mut s, "rebar_typical", json!({"elements": [b.0, c.0], "anchor": 30, "anchor_hook": "none"}));
     let p = s.project();
     let anchored: Vec<_> = p.rebar_of(b).filter(|(_, r)| r.anchorage.is_some()).map(|(_, r)| r.anchorage).collect();
-    assert_eq!(anchored, vec![Some(Anchorage { length: 30.0, hook: AnchorHook::None, leg: None }); 2]);
+    assert_eq!(anchored, vec![Some(Anchorage { length: 30.0, hook: AnchorHook::None, leg: None, over: None }); 2]);
     assert!(p.rebar_of(c).all(|(_, r)| r.anchorage.is_none()));
     // Without it, nothing changes.
     let d = beam(&mut s, [0.0, 5.0], [6.0, 5.0]);
@@ -546,10 +546,82 @@ fn a_hook_takes_the_leg_it_is_given() {
     // 5.8 m between the faces and 0.175 m into each column; legs of 0.4 - 0.175, or 0.12.
     let run_of = 5.8 + 2.0 * 0.175;
     assert!(close(bars(&mut s, rest)[0].length(), run_of + 2.0 * 0.225));
-    assert!(close(bars(&mut s, own)[0].length(), run_of + 2.0 * 0.12));
+    // The outside of a leg of its own, not its line, is the cover clear of the far face.
+    assert!(close(bars(&mut s, own)[0].length(), run_of - 2.0 * 0.005 + 2.0 * 0.12));
     for args in [json!({"anchor": 40, "anchor_leg": 5}), json!({"anchor_leg": 12})] {
         let mut all = json!({"host": b.0, "layout": "bottom"});
         all.as_object_mut().unwrap().extend(args.as_object().unwrap().clone());
         assert_eq!(fails(&mut s, "rebar_create", all), ErrorCode::InvalidArguments);
     }
+}
+
+/// With `anchor_over` the bars of beams in line lap by that length over the
+/// support, past its faces when it is not that deep; the ends stay as they were.
+#[test]
+fn bars_of_beams_in_line_lap_past_a_shallow_column() {
+    let mut s = session();
+    let p20 = column_type(&mut s, 0.2);
+    for x in [0.0, 5.0, 10.0] {
+        column(&mut s, &p20, x, 0.0, 0.0);
+    }
+    let a = beam(&mut s, [0.0, 0.0], [5.0, 0.0]);
+    let b = beam(&mut s, [5.0, 0.0], [10.0, 0.0]);
+    let args = json!({"anchor": 30, "anchor_leg": 11, "anchor_over": 0.8});
+    let (first, second) = (set(&mut s, a, "top", args.clone()), set(&mut s, b, "top", args));
+    // To -0.1 + 0.025 + 0.005 with a leg of 0.11, and 0.4 past the middle of the column.
+    assert!(all_span(&bars(&mut s, first), -0.07, 5.4, 5.47 + 0.11));
+    assert!(all_span(&bars(&mut s, second), 4.6, 10.07, 5.47 + 0.11));
+    let host = json!({"host": a.0, "layout": "top"});
+    for bad in [json!({"anchor_over": 0.8}), json!({"anchor": true, "anchor_over": 0.01})] {
+        let mut args = host.clone();
+        if let (Some(a), Some(m)) = (args.as_object_mut(), bad.as_object()) {
+            a.extend(m.clone());
+        }
+        assert_eq!(fails(&mut s, "rebar_create", args), ErrorCode::InvalidArguments);
+    }
+}
+
+/// With `lap_at_joins` the bars of a column run a lap up into the one that
+/// stands on it, and the last ones stop the cover short of its top.
+#[test]
+fn bars_of_a_column_run_into_the_one_above() {
+    let mut s = session();
+    let (p30, p20) = (column_type(&mut s, 0.3), column_type(&mut s, 0.2));
+    let low = column(&mut s, &p30, 0.0, 0.0, 0.0);
+    let high = column(&mut s, &p20, 0.05, 0.0, 0.0);
+    run(&mut s, "element_set", json!({"id": high.0, "params": {"base_offset": 3.0}}));
+    let away = column(&mut s, &p20, 2.0, 0.0, 0.0);
+    let args = json!({"lap": 0.55, "lap_at_joins": true});
+    for (host, base, top) in [(low, 0.0, 3.55), (high, 3.0, 5.975), (away, 0.0, 2.975)] {
+        let set = set(&mut s, host, "perimeter", args.clone());
+        for bar in bars(&mut s, set) {
+            let zs: Vec<f64> = bar.points.iter().map(|p| p.z).collect();
+            assert!(close(zs[0], base) && close(zs[1], top), "{zs:?}");
+        }
+    }
+    // Without it they stop at the top, as always.
+    let plain = set(&mut s, low, "perimeter", json!({}));
+    assert!(bars(&mut s, plain).iter().all(|b| close(b.points[1].z, 3.0)));
+}
+
+/// A beam carried by others anchors into them as into columns, and two of
+/// them in line lap over the one between.
+#[test]
+fn a_beam_anchors_into_the_beams_that_carry_it() {
+    let mut s = session();
+    for x in [0.0, 5.0, 10.0] {
+        beam(&mut s, [x, -3.0], [x, 3.0]);
+    }
+    let a = beam(&mut s, [0.0, 0.0], [5.0, 0.0]);
+    let b = beam(&mut s, [5.0, 0.0], [10.0, 0.0]);
+    let args = json!({"anchor": 30, "anchor_leg": 11, "anchor_over": 0.8});
+    let (first, second) = (set(&mut s, a, "top", args.clone()), set(&mut s, b, "top", args));
+    assert!(all_span(&bars(&mut s, first), -0.07, 5.4, 5.47 + 0.11));
+    assert!(all_span(&bars(&mut s, second), 4.6, 10.07, 5.47 + 0.11));
+    // Two beams that only meet at a corner carry nothing of each other.
+    let c = beam(&mut s, [20.0, 0.0], [25.0, 0.0]);
+    beam(&mut s, [25.0, 0.0], [25.0, 4.0]);
+    let (anchored, plain) =
+        (set(&mut s, c, "top", json!({"anchor": true})), set(&mut s, c, "top", json!({"cover": 0.025})));
+    assert_eq!(span_x(&bars(&mut s, anchored)[0]), span_x(&bars(&mut s, plain)[0]));
 }
