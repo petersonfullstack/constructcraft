@@ -769,7 +769,12 @@ fn anchor_end(
     bend: Option<f64>,
 ) -> Option<(f64, f64)> {
     let face = g.face_u(at_end, v);
-    let spans = support_span(g, v, anchor.outline, face);
+    let mut spans = support_span(g, v, anchor.outline, face);
+    if spans.is_empty() && anchor.in_line && anchor.over.is_some() && g.arc.is_none() {
+        // A bar beside a support narrower than the beam: it goes by it, into the next beam.
+        let along = |f: fn(f64, f64) -> f64, from| anchor.outline.iter().map(|p| g.locate(*p)).fold(from, f);
+        spans.push((along(f64::min, f64::INFINITY), along(f64::max, f64::NEG_INFINITY)));
+    }
     // The stretch behind the face (or across it) nearest to it: the bar meets the
     // support's near face where its own line does (a round column bulges past the
     // end face, which runs straight between the beam's sides).

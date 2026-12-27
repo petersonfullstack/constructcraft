@@ -571,6 +571,20 @@ fn bars_of_beams_in_line_lap_past_a_shallow_column() {
     // To -0.1 + 0.025 + 0.005 with a leg of 0.11, and 0.4 past the middle of the column.
     assert!(all_span(&bars(&mut s, first), -0.07, 5.4, 5.47 + 0.11));
     assert!(all_span(&bars(&mut s, second), 4.6, 10.07, 5.47 + 0.11));
+    // A column narrower than the beam: the bars that go by it lap as the others do.
+    let thin = run(
+        &mut s,
+        "profile_create",
+        json!({"name": "P10x20", "material": "concrete", "shape": "rect", "params": {"b": 0.2, "h": 0.1}}),
+    );
+    assert!(thin.is_object() || thin.is_number());
+    let thin = run(&mut s, "profile_type_create", json!({"profile": "P10x20", "category": "column"}))["id"].clone();
+    column(&mut s, &thin, 5.0, 20.0, 0.0);
+    let (c, d) = (beam(&mut s, [0.0, 20.0], [5.0, 20.0]), beam(&mut s, [5.0, 20.0], [10.0, 20.0]));
+    let args = json!({"anchor": 30, "anchor_over": 0.8});
+    let (third, fourth) = (set(&mut s, c, "top", args.clone()), set(&mut s, d, "top", args));
+    assert!(bars(&mut s, third).iter().all(|b| close(span_x(b).1, 5.4)));
+    assert!(bars(&mut s, fourth).iter().all(|b| close(span_x(b).0, 4.6)));
     let host = json!({"host": a.0, "layout": "top"});
     for bad in [json!({"anchor_over": 0.8}), json!({"anchor": true, "anchor_over": 0.01})] {
         let mut args = host.clone();
