@@ -596,6 +596,44 @@ fn a_footing_made_again_leaves_nothing_under_it() {
     assert_eq!((r["created"].as_array().unwrap().len(), r["skipped"].as_u64()), (0, Some(3)), "{r}");
 }
 
+/// A beam that starts on the very boundary goes with its footing, on any side.
+#[test]
+fn a_strap_beam_goes_with_its_footing_on_every_side() {
+    for (at, to) in [([0, 0], [5, 0]), ([5, 0], [0, 0]), ([0, 0], [0, 5]), ([0, 5], [0, 0])] {
+        let mut s = Session::default();
+        let c = [at, to].map(|p| id_of(&run(&mut s, "column_create", json!({"position": p, "height": 3}))));
+        for w in [1.0, 1.4] {
+            run(&mut s, "strap_footing_create", json!({"column": c[0], "to": c[1], "gap": 0, "width": w}));
+        }
+        assert_eq!((kinds(&mut s).len(), beams_there(&s)), (2, 1), "{at:?}");
+    }
+}
+
+/// The beam of a corner stands off its columns' axis, and is still theirs.
+#[test]
+fn a_beam_off_the_axis_joins_the_new_footing() {
+    let mut s = Session::default();
+    let c = [[0, 0], [5, 0], [0, 5]].map(|p| id_of(&run(&mut s, "column_create", json!({"position": p, "height": 3}))));
+    let args = json!({"column": c[0], "to": c[1], "also": c[2], "width": 1.4, "length": 1.4, "beam_width": 0.4});
+    run(&mut s, "strap_footing_create", args);
+    let past = json!({"columns": [c[1], c[2]], "past": [0.5, 0.5, 0.5, 0.5]});
+    let r = run(&mut s, "eccentric_footing_create", past);
+    for id in r["created"].as_array().unwrap() {
+        assert_eq!(s.project().joined_with(ElementId(id.as_u64().unwrap())).count(), 1, "{r}");
+    }
+}
+
+/// A grade beam from column to column carries none of them.
+#[test]
+fn a_grade_beam_is_no_footing_of_the_columns() {
+    let mut s = Session::default();
+    let c = [[0, 0], [5, 0]].map(|p| id_of(&run(&mut s, "column_create", json!({"position": p, "height": 3}))));
+    run(&mut s, "strip_footing_create", json!({"start": [0, 0], "end": [5, 0]}));
+    let r = run(&mut s, "strap_footing_create", json!({"column": c[0], "to": c[1]}));
+    assert!(r["inner"].is_u64(), "{r}");
+    assert_eq!(kinds(&mut s), ["pad", "pad", "strip"]);
+}
+
 /// The strap beam comes to what is under the inner column, and is cut by it.
 #[test]
 fn a_strap_beam_comes_to_the_footing_there_is() {
@@ -685,6 +723,23 @@ fn panels_stop_at_the_beam_between_them() {
     assert!(near(num(&r["panels"][0]["length"]), 3.86, 1e-6) && r["panels"][0]["count"] == 8, "{r}");
     // The topping, 5 cm over the slab between the beams.
     assert!(near(num(&r["cast"]), 2.0 * 3.7 * 4.8 * 0.05, 1e-6), "{r}");
+}
+
+/// A slab drawn from face to face of its beams: what bears on them is out of it.
+#[test]
+fn what_bears_on_a_beam_beside_the_slab_is_not_in_it() {
+    let mut s = Session::default();
+    slab(&mut s, "hollow_core", json!({"module": 1.2, "bearing": 0.08}), (3.8, 4.8));
+    let types = run(&mut s, "types_list", json!({"category": "beam"}));
+    let like = types.as_array().unwrap()[0]["id"].clone();
+    let ty = run(&mut s, "type_duplicate", json!({"type": like, "name": "20x50"}))["id"].clone();
+    run(&mut s, "type_set", json!({"type": ty, "params": {"width": 0.2, "height": 0.5}}));
+    for x in [-0.1, 3.9] {
+        run(&mut s, "beam_create", json!({"start": [x, 0], "end": [x, 4.8], "top_offset": 3, "type": ty}));
+    }
+    let r = run(&mut s, "slab_list", json!({}))["slabs"][0].clone();
+    assert!(near(num(&r["panels"][0]["length"]), 3.96, 1e-6), "{r}");
+    assert!(near(num(&r["cast"]), 3.8 * 4.8 * 0.05, 1e-6), "{r}");
 }
 
 /// A beam goes along a slab that slopes, and is of one depth when flush.

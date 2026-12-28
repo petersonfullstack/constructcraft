@@ -114,11 +114,12 @@ pub struct SlabRibs {
     pub run: f64,
     /// The same of its area and of a plumb depth.
     pub stretch: f64,
-    /// Plan area of the panels, less the openings in them, and of what of it is on supports.
-    pub panel_area: (f64, f64),
-    /// Length in plan of the joists that is on supports.
-    pub joist_bearing: f64,
-    /// Whether what carries it cut its body: what is on supports is not in it.
+    /// Plan area of the panels, less the openings in them.
+    pub panel_area: f64,
+    /// Of the panels' area, or of the joists' length in plan, what is on
+    /// supports, and what of that is out of the slab's outline.
+    pub bearing: (f64, f64),
+    /// Whether what carries it cut its body: nothing on supports is in it.
     pub joined: bool,
 }
 
@@ -143,18 +144,18 @@ impl SlabRibs {
 
     /// The concrete cast at the site: the slab's, less what comes made in it.
     pub fn cast(&self) -> f64 {
-        (self.concrete - self.made(if self.joined { 1.0 } else { 0.0 })).max(0.0)
+        (self.concrete - self.made(if self.joined { self.bearing.0 } else { self.bearing.1 })).max(0.0)
     }
 
-    /// The precast concrete, less `out` times what of it is on supports.
+    /// The precast concrete, less that of `out` of its area or length.
     fn made(&self, out: f64) -> f64 {
         let s = &self.system;
-        let panels = (self.panel_area.0 - out * self.panel_area.1) * self.stretch;
+        let panels = (self.panel_area - out) * self.stretch;
         match s.kind {
             SlabKind::Joists => {
                 let made = (s.foot_width * s.foot_height + s.web_width * s.web_height) * f64::from(s.joists_in_rib());
                 let long: f64 = self.joists.iter().map(|(a, b)| a.distance(*b)).sum();
-                (long - out * self.joist_bearing) * self.run * made
+                (long - out) * self.run * made
             }
             SlabKind::Panels => panels * s.base,
             SlabKind::HollowCore => (panels * (s.base + s.fill) - self.void_volume()).max(0.0),
@@ -308,11 +309,16 @@ impl Plan {
         self.obstacles.iter().any(|o| polygon::contains(&o.ring, p))
     }
 
-    /// A stretch with its bearing on what carries each end, and how much that is.
-    fn borne(&self, (a, b): (f64, f64), y: f64, bearing: f64) -> ((f64, f64), f64) {
+    /// A stretch with its bearing on what carries each end, how much that is
+    /// and how much of it is past the floor's outline.
+    fn borne(&self, (a, b): (f64, f64), y: f64, bearing: f64) -> ((f64, f64), (f64, f64)) {
         let on = |x: f64| if self.rests(x, y) { bearing } else { 0.0 };
         let (p, q) = (on(a - 5e-3), on(b + 5e-3));
-        ((a - p, b + q), p + q)
+        let past = |x: f64, on: f64| {
+            let inside = self.rings.first().is_some_and(|r| polygon::contains(r, DVec2::new(x, y)));
+            if inside { 0.0 } else { on }
+        };
+        ((a - p, b + q), (p + q, past(a - p / 2.0, p) + past(b + q / 2.0, q)))
     }
 
     /// The longest free stretch along `x`, looked for on three lines.
@@ -378,8 +384,8 @@ fn lay_out(element: ElementId, f: &Floor, s: &SlabSystem, obstacles: Vec<(Vec<DV
         open: false,
         run: (1.0 + f.slope.map_or(0.0, |g| g.dot(u)).powi(2)).sqrt(),
         stretch: f.stretch(),
-        panel_area: (0.0, 0.0),
-        joist_bearing: 0.0,
+        panel_area: 0.0,
+        bearing: (0.0, 0.0),
         joined: false,
     };
     let Some(room) = across.widest() else { return finish(out, f) };
@@ -391,10 +397,11 @@ fn lay_out(element: ElementId, f: &Floor, s: &SlabSystem, obstacles: Vec<(Vec<DV
             let y1 = (y0 + s.module).min(room.1);
             for part in plan.parted(y0, y1).into_iter().filter(|(a, b)| b - a > LEAST) {
                 let y = (y0 + y1) / 2.0;
-                let ((a, b), on) = plan.borne(part, y, s.bearing);
+                let ((a, b), (on, past)) = plan.borne(part, y, s.bearing);
                 out.panels.push((world(a, y), world(b, y), y1 - y0));
-                out.panel_area.0 += plan.area_free((y0, y1), part) + on * (y1 - y0);
-                out.panel_area.1 += on * (y1 - y0);
+                out.panel_area += plan.area_free((y0, y1), part) + on * (y1 - y0);
+                out.bearing.0 += on * (y1 - y0);
+                out.bearing.1 += past * (y1 - y0);
             }
         }
     }
@@ -495,9 +502,10 @@ fn lay_out(element: ElementId, f: &Floor, s: &SlabSystem, obstacles: Vec<(Vec<DV
         for w in used.windows(2).filter(|w| w[1].0 - w[0].1 < s.rib + 1e-3) {
             let y = (w[0].1 + w[1].0) / 2.0;
             for part in plan.free(y - 1e-3, y + 1e-3, false).into_iter().filter(|(a, b)| b - a > LEAST) {
-                let ((a, b), on) = plan.borne(part, y, s.bearing);
+                let ((a, b), (on, past)) = plan.borne(part, y, s.bearing);
                 out.joists.push((world(a, y), world(b, y)));
-                out.joist_bearing += on;
+                out.bearing.0 += on;
+                out.bearing.1 += past;
             }
         }
         // The blocks stand on the feet, where these are wider than the ribs.

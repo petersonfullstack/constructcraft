@@ -372,7 +372,8 @@ fn pattern(p: &Plate) -> Vec<i64> {
     for (ring, holes, _) in p.drilled() {
         for (i, h) in holes.iter().enumerate() {
             let all = ring.iter().chain(&holes[i + 1..]);
-            out.extend(all.map(|q| (h.distance(*q) * 1e3).round() as i64));
+            // The noise of where the joint is goes first.
+            out.extend(all.map(|q| ((h.distance(*q) * 1e5).round() / 1e2).round() as i64));
         }
     }
     out.sort_unstable();

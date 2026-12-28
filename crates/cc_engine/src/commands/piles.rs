@@ -608,7 +608,7 @@ impl Command for PileCapsUnderColumns {
                 *l == level && matches!(k, ElementKind::Foundation(f) if f.shape.points().first().is_some_and(|q| q.distance(c.position) < SAME))
             });
             // Something already carries it.
-            let there = super::foundation::carrier(geom, super::foundation::stand(p, level, &c));
+            let there = super::foundation::carrier(p, geom, super::foundation::stand(p, level, &c));
             if planned || there.is_some() {
                 skipped += 1;
                 continue;

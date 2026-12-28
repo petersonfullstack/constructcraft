@@ -252,7 +252,7 @@ impl Command for FootingsUnderColumns {
                 *l == e.level
                     && matches!(k, ElementKind::Foundation(f) if f.shape.points().first().is_some_and(|q| q.distance(c.position) < SAME))
             });
-            if planned || carrier(geom, stand(p, e.level, c)).is_some() {
+            if planned || carrier(p, geom, stand(p, e.level, c)).is_some() {
                 skipped += 1;
                 continue;
             }
@@ -521,7 +521,6 @@ impl Command for CombinedFootingCreate {
         let top = z - p.level_elevation(level);
         let stands: Vec<Stand> = columns.iter().map(|c| stand(p, c.1, &c.2)).collect();
         let old = replaced(p, geom, &stands);
-        let places: Vec<DVec2> = stands.iter().map(|q| q.0).collect();
         let (id, type_id) = edit(s, t!("tx-combined-footing"), |e| {
             old.clear(e);
             let (type_id, shape) = match haunch {
@@ -568,7 +567,7 @@ impl Command for CombinedFootingCreate {
                 }
             };
             let id = add_element(e, level, type_id, ElementKind::Foundation(Foundation::new(shape, top)));
-            old.join(e, id, &places);
+            old.join(e, id, None, &[]);
             Ok((id, type_id))
         })?;
         Ok(json!({"id": id.0, "type": type_id.0, "length": length, "width": width, "removed": ids_json(&old.gone)}))
@@ -592,9 +591,15 @@ fn carries(geom: &ModelGeometry, id: ElementId, at: Stand) -> bool {
     })
 }
 
-/// What carries a column that stands `at`, if anything does.
-pub(crate) fn carrier(geom: &ModelGeometry, at: Stand) -> Option<ElementId> {
-    geom.foundations.keys().copied().find(|id| carries(geom, *id, at))
+/// What carries a column that stands `at`, if anything does. A grade beam or
+/// a wall's strip that goes by under it does not: only one with a beam over it.
+pub(crate) fn carrier(p: &Project, geom: &ModelGeometry, at: Stand) -> Option<ElementId> {
+    let goes_by = |id: ElementId| {
+        let Some(e) = p.element(id) else { return true };
+        let strip = matches!(&e.kind, ElementKind::Foundation(f) if matches!(f.shape, FoundationShape::Strip { .. }));
+        strip && !is_footing(p, e, 2)
+    };
+    geom.foundations.keys().copied().find(|id| carries(geom, *id, at) && !goes_by(*id))
 }
 
 /// Whether a foundation is one made for the columns on it, not for a wall or
@@ -654,7 +659,9 @@ fn replaced(p: &Project, geom: &ModelGeometry, places: &[Stand]) -> Replaced {
             if b.join_start || b.join_end {
                 continue;
             }
-            if cc_geom::polygon::contains(&g.footprint, b.start) {
+            // Just inside: it may start on the very side of the footing.
+            let start = b.start + (b.end - b.start).normalize_or_zero() * 0.05;
+            if cc_geom::polygon::contains(&g.footprint, start) {
                 out.gone.push(id);
             } else {
                 out.kept.push((id, b.end));
@@ -673,10 +680,12 @@ impl Replaced {
         self.gone.iter().for_each(|id| e.remove_element(*id));
     }
 
-    /// Join the beams that stay to the new footing `id` under the columns at `places`.
-    fn join(&self, e: &mut EditCtx, id: ElementId, places: &[DVec2]) {
+    /// Join the beams that stay to the new footing `id` under the column at
+    /// `place`, or under all of them: each beam comes to the nearest of `all`.
+    fn join(&self, e: &mut EditCtx, id: ElementId, place: Option<DVec2>, all: &[DVec2]) {
         for (beam, end) in &self.kept {
-            if places.iter().any(|q| q.distance(*end) < 0.05) {
+            let nearest = all.iter().min_by(|a, b| a.distance(*end).total_cmp(&b.distance(*end)));
+            if place.is_none() || place.as_ref() == nearest {
                 e.set_joined(id, *beam, true);
             }
         }
@@ -727,13 +736,12 @@ impl Command for SharedPileCapCreate {
         let (level, base) = (columns[0].1, columns[0].2.base_offset);
         let stands: Vec<Stand> = columns.iter().map(|c| stand(p, c.1, &c.2)).collect();
         let old = replaced(p, geom, &stands);
-        let places: Vec<DVec2> = stands.iter().map(|q| q.0).collect();
         let turn = line.u.to_angle().to_degrees();
         let id = edit(s, t!("tx-create-pile-cap"), |e| {
             old.clear(e);
             let shape = FoundationShape::Pad { position: center, rotation_deg: turn };
             let id = add_element(e, level, type_id, ElementKind::Foundation(Foundation::new(shape, base)));
-            old.join(e, id, &places);
+            old.join(e, id, None, &[]);
             Ok(id)
         })?;
         let piles: Vec<ElementId> = s.project().piles_of(id).map(|(e, _)| e.id).collect();
@@ -811,6 +819,7 @@ impl Command for EccentricFootingCreate {
         }
         let stands: Vec<Stand> = columns.iter().map(|c| stand(p, c.1, &c.2)).collect();
         let old = replaced(p, geom, &stands);
+        let places: Vec<DVec2> = stands.iter().map(|q| q.0).collect();
         let (made, types) = edit(s, t!("tx-eccentric-footing"), |e| {
             old.clear(e);
             let (mut made, mut types) = (Vec::new(), Vec::new());
@@ -820,7 +829,7 @@ impl Command for EccentricFootingCreate {
                     types.push(ty.0);
                 }
                 let id = add_element(e, level, ty, ElementKind::Foundation(f));
-                old.join(e, id, &[under]);
+                old.join(e, id, Some(under), &places);
                 made.push(id);
             }
             Ok((made, types))
@@ -936,7 +945,7 @@ impl Command for StrapFootingCreate {
                 let over = if corner { (start.dot(out) + *wide / 2.0 - limit).max(0.0) } else { 0.0 };
                 let (from, to) = (from - out * over, i.position - out * over);
                 // The beam comes to what is there, whatever it is.
-                let there = carrier(geom, stand(p, *l, i)).filter(|id| !old.gone.contains(id));
+                let there = carrier(p, geom, stand(p, *l, i)).filter(|id| !old.gone.contains(id));
                 let wants = self.inner.unwrap_or(true) && there.is_none();
                 (*l, i.base_offset, p.level_elevation(*l) + i.base_offset, from, to, i.position, there, wants)
             })
@@ -965,7 +974,7 @@ impl Command for StrapFootingCreate {
                     ElementKind::Foundation(Foundation::new(shape, top))
                 };
                 let outer = add_element(e, level, ty, pad(center, base));
-                old.join(e, outer, &[start]);
+                old.join(e, outer, None, &[]);
                 let (mut beams, mut inners) = (Vec::new(), Vec::new());
                 for ((l, offset, end_z, from, to, under, there, wants), beam_type) in straps.into_iter().zip(types) {
                     let other = wants.then(|| {
