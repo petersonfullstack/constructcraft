@@ -176,6 +176,9 @@ fn patched(
         cc_core::ElementKind::Beam(b) => {
             super::create::check_bulge(b.bulge)?;
             super::create::check_beam_arc(p, type_id.unwrap_or(element.type_id), b)?;
+            if let Some(d) = &b.depths {
+                super::slabs::check_depths(p, type_id.unwrap_or(element.type_id), b, d)?;
+            }
         }
         cc_core::ElementKind::Foundation(f) => {
             if let cc_core::FoundationShape::Strip { bulge, .. } = f.shape {

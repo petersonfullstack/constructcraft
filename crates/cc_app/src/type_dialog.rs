@@ -817,7 +817,7 @@ fn layers_editor(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
     let extents = matches!(ty.data, TypeData::Wall { .. });
     let set_layers = |state: &mut AppState, field: &str, layers: Vec<Layer>| {
         update(state, tid, field, |t| match &mut t.data {
-            TypeData::Wall { layers: l, .. } | TypeData::Floor { layers: l } | TypeData::Roof { layers: l, .. } => {
+            TypeData::Wall { layers: l, .. } | TypeData::Floor { layers: l, .. } | TypeData::Roof { layers: l, .. } => {
                 *l = layers
             }
             _ => {}

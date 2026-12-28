@@ -222,6 +222,8 @@ pub struct ModelGeometry {
     /// Exact volumes of floors sketched with arcs, circles or ellipses, whose
     /// solids mesh the curves with chords (see [`Self::volume`]).
     pub curved_volumes: BTreeMap<ElementId, f64>,
+    /// What is inside the slabs that are not solid.
+    pub slab_ribs: BTreeMap<ElementId, crate::slab_ribs::SlabRibs>,
     /// Piles: axis, section and elevations (see [`crate::pile`]).
     pub piles: BTreeMap<ElementId, crate::pile::PileGeom>,
     /// Where each element's solids are in `solids`, made at the end of a
@@ -534,6 +536,7 @@ impl ModelGeometry {
         geom.build_trenches(project);
         geom.build_mep(project);
         geom.apply_joins(project);
+        geom.build_slab_ribs(project);
         geom.build_rooms(project);
         geom.build_areas(project);
         crate::paint::apply(project, &mut geom.solids);
@@ -863,6 +866,7 @@ impl ModelGeometry {
                         join_start: b.join_start,
                         join_end: b.join_end,
                         bulge: b.bulge,
+                        underside: b.depths.filter(|_| b.arc().is_none()).map(|d| (d, *height)),
                     });
                 }
                 _ => columns.extend(support_input(project, e)),
@@ -943,6 +947,7 @@ impl ModelGeometry {
                             join_start: true,
                             join_end: true,
                             bulge: *bulge,
+                            underside: None,
                         });
                     }
                     continue;
@@ -950,10 +955,20 @@ impl ModelGeometry {
             };
             let drawn_area = f.sketch.as_ref().filter(|s| s.is_curved()).and_then(|_| f.slab_area());
             let taper = match (&f.shape, data.pad_taper()) {
-                (cc_core::FoundationShape::Pad { position, rotation_deg }, Some(t)) => Some(PadTop {
-                    outline: rect_outline(t.top_width, t.top_length, *position, *rotation_deg),
-                    edge: z_range.0 + t.edge,
-                    volume: t.volume(*width, *length, *thickness),
+                (cc_core::FoundationShape::Pad { position, rotation_deg }, Some(t)) => Some({
+                    // Never past the pad's own sides.
+                    let room = DVec2::new(*width - t.top_width, *length - t.top_length).max(DVec2::ZERO) / 2.0;
+                    let at = if f.flat.is_finite() { f.flat.clamp(-room, room) } else { DVec2::ZERO };
+                    PadTop {
+                        outline: rect_outline(
+                            t.top_width,
+                            t.top_length,
+                            *position + DVec2::from_angle(rotation_deg.to_radians()).rotate(at),
+                            *rotation_deg,
+                        ),
+                        edge: z_range.0 + t.edge,
+                        volume: t.volume(*width, *length, *thickness),
+                    }
                 }),
                 _ => None,
             };

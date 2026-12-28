@@ -227,23 +227,6 @@ impl ConnectionKind {
     }
 }
 
-/// A drawing made from the steel structure each time it is shown.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SteelDrawing {
-    /// A connection in detail, with its sizes, bolts and welds; it stands for
-    /// those of its `mark`: when it is gone, or no longer has it, another of them is drawn.
-    Joint {
-        connection: ElementId,
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        mark: String,
-    },
-    /// The base plates of a level's columns: axes, anchors and their table.
-    Bases { level: crate::LevelId },
-    /// The lists of profiles, plates and bolts.
-    Materials {},
-}
-
 /// Which end of its member a connection sits at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum MemberEnd {

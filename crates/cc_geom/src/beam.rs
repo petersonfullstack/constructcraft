@@ -54,9 +54,65 @@ pub struct BeamGeom {
     /// `v` to its left). [`Self::footprint`] gives only the four corners:
     /// [`Self::outline`] follows the arc.
     pub arc: Option<Arc>,
+    /// A beam deeper at some points than its section: how deep it is under
+    /// its top along its axis, `(u, depth)`. Its `section` and `z_range` are
+    /// then those of its shallowest point, which every other has too.
+    pub deep: Vec<(f64, f64)>,
 }
 
 impl BeamGeom {
+    /// How deep it is under its top at `u`.
+    pub fn depth_at(&self, u: f64) -> f64 {
+        let whole = self.z_range.1 - self.z_range.0;
+        let (Some(first), Some(last)) = (self.deep.first(), self.deep.last()) else { return whole };
+        if u <= first.0 || u >= last.0 {
+            return if u <= first.0 { first.1 } else { last.1 };
+        }
+        let pair = self.deep.windows(2).find(|w| u <= w[1].0);
+        pair.map_or(whole, |w| w[0].1 + (w[1].1 - w[0].1) * (u - w[0].0) / (w[1].0 - w[0].0).max(1e-9))
+    }
+
+    /// The points along the side `v` where its underside bends, from its start face to its end face.
+    fn bends(&self, v: f64) -> Vec<f64> {
+        let (a, b) = (self.face_u(false, v), self.face_u(true, v));
+        // The same on both sides, whichever way its ends are cut.
+        let from = self.start_ext.0.max(self.start_ext.1);
+        let to = self.end_ext.0.min(self.end_ext.1);
+        let inner = self.deep.iter().map(|p| p.0).filter(|u| *u > from + 1e-6 && *u < to - 1e-6);
+        std::iter::once(a).chain(inner).chain(std::iter::once(b)).collect()
+    }
+
+    /// The body of a beam that changes of depth.
+    fn add_deep(&self, s: &mut crate::Solid) {
+        let side = |v: f64| -> (Vec<DVec3>, Vec<DVec3>) {
+            let at = |u: f64, z: f64| self.world(u, v).extend(z);
+            let us = self.bends(v);
+            let top = us.iter().map(|u| at(*u, self.z_at(*u).1)).collect();
+            let low = us.iter().map(|u| at(*u, self.z_at(*u).1 - self.depth_at(*u) * self.stretch())).collect();
+            (top, low)
+        };
+        let ((rt, rl), (lt, ll)) = (side(-self.half), side(self.half));
+        let n = rt.len();
+        let mut faces: Vec<Vec<DVec3>> = Vec::new();
+        for i in 1..n {
+            faces.push(vec![rt[i - 1], rt[i], lt[i], lt[i - 1]]);
+            faces.push(vec![rl[i], rl[i - 1], ll[i - 1], ll[i]]);
+            faces.push(vec![rl[i - 1], rl[i], rt[i], rt[i - 1]]);
+            faces.push(vec![ll[i], ll[i - 1], lt[i - 1], lt[i]]);
+        }
+        faces.push(vec![rl[0], rt[0], lt[0], ll[0]]);
+        faces.push(vec![rt[n - 1], rl[n - 1], ll[n - 1], lt[n - 1]]);
+        s.add_polygons(faces);
+    }
+
+    fn deep_volume(&self) -> f64 {
+        let side = |v: f64| {
+            let us = self.bends(v);
+            us.windows(2).map(|w| (w[1] - w[0]) * (self.depth_at(w[0]) + self.depth_at(w[1])) / 2.0).sum::<f64>()
+        };
+        (side(-self.half) + side(self.half)) * self.half * self.stretch()
+    }
+
     /// World plan position of beam-local `(u, v)`.
     pub fn world(&self, u: f64, v: f64) -> DVec2 {
         match &self.arc {
@@ -160,7 +216,10 @@ impl BeamGeom {
         let lo = self.start_ext.0.min(self.start_ext.1);
         let hi = self.end_ext.0.max(self.end_ext.1);
         let (a, b) = (self.z_at(lo), self.z_at(hi));
-        (a.0.min(b.0), a.1.max(b.1))
+        // Down to its deepest point.
+        let more = |u: f64| self.depth_at(u) - (self.z_range.1 - self.z_range.0);
+        let deepest = self.deep.iter().map(|p| self.z_at(p.0).0 - more(p.0)).fold(f64::INFINITY, f64::min);
+        (a.0.min(b.0).min(deepest), a.1.max(b.1))
     }
 
     /// Where the start (`at_end` false) or end face crosses the line `v`.
@@ -215,6 +274,9 @@ impl BeamGeom {
     /// the curved sides of an arc beam, are smooth. Nothing when the
     /// section makes no cap triangles.
     pub fn add_to(&self, s: &mut crate::Solid) {
+        if !self.deep.is_empty() {
+            return self.add_deep(s);
+        }
         let rings = self.rings();
         let caps = self.cap_triangles(&rings);
         // A section that makes no cap (degenerate) adds nothing: sides alone
@@ -271,6 +333,9 @@ impl BeamGeom {
     /// an arc, the path of each point grows linearly with its radius: the
     /// arcs as arcs, not as the chords of the solid).
     pub fn volume(&self) -> f64 {
+        if !self.deep.is_empty() {
+            return self.deep_volume();
+        }
         let k = self.stretch();
         // Length swept by the point `v` across the beam.
         let run = |v: f64| {
@@ -326,6 +391,8 @@ pub(crate) struct BeamInput {
     /// Bulge of the centerline: 0 when straight; arc beams and arc strip
     /// footings bend (see [`cc_core::arc`]).
     pub bulge: f64,
+    /// The depths of its ends and that of its type, when they are not one.
+    pub underside: Option<(cc_core::BeamDepths, f64)>,
 }
 
 impl BeamInput {
@@ -526,7 +593,19 @@ fn beam_geom(
         start: BeamEnd::Free,
         end: BeamEnd::Free,
         arc,
+        deep: Vec::new(),
     };
+    // Only a plain rectangle changes of depth.
+    if let Some((d, depth)) = b.underside.map(|(d, h)| (d.within(length), h)).filter(|(d, _)| d.fits(length))
+        && arc.is_none()
+        && b.section.holes.is_empty()
+        && b.section.outer.len() == 4
+    {
+        g.deep = d.line(length, depth);
+        let least = g.deep.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+        g.section = box_section(2.0 * b.half, least);
+        g.z_range.0 = g.z_range.1 - least * g.stretch();
+    }
     // At the start the ray runs along +u and ray-left is the beam's left;
     // at the end the ray runs along -u and ray-left is the beam's right.
     let start_ext = start.1.map_or((0.0, 0.0), |j| (j.ray_left, j.ray_right));
@@ -555,6 +634,7 @@ mod tests {
             join_start: true,
             join_end: true,
             bulge: 0.0,
+            underside: None,
         }
     }
 
@@ -701,6 +781,7 @@ mod tests {
             join_start: true,
             join_end: true,
             bulge: 0.0,
+            underside: None,
         }
     }
 

@@ -712,11 +712,26 @@ pub fn render(
                 .filter(|_| !solid.secondary && frame.up.z > 0.99)
                 .and_then(|c| c.project.element(solid.element).and_then(|e| c.project.element_type(e.type_id)))
                 .and_then(|t| match &t.data {
-                    TypeData::Floor { layers } | TypeData::Roof { layers, .. } => Some(layers),
+                    TypeData::Floor { layers, .. } | TypeData::Roof { layers, .. } => Some(layers),
                     _ => None,
                 })
                 .filter(|l| l.len() > 1 && l.iter().map(|l| l.thickness).sum::<f64>() > 1e-9);
-            for pts in chain_loops(&segs).into_iter().filter(|_| style.fills()) {
+            let mut loops = chain_loops(&segs);
+            // A slab with rooms in it: its concrete between them, each layer at its own depth.
+            if let Some(c) = cut
+                && geom.slab_ribs.contains_key(&solid.element)
+                && !solid.secondary
+                && frame.up.z > 0.99
+                && style.fills()
+            {
+                let ty = c.project.element(solid.element).and_then(|e| c.project.element_type(e.type_id));
+                let layers = ty.map(|t| t.layers().to_vec()).unwrap_or_default();
+                for (material, piece) in ribbed_layers(&loops, &layers) {
+                    crate::cut::cut_fill(&mut d, c.project, &material, piece, c.spacing, Some(solid.element));
+                }
+                loops.clear();
+            }
+            for pts in loops.into_iter().filter(|_| style.fills()) {
                 match cut {
                     Some(c) if let Some(layers) = slab => {
                         let total: f64 = layers.iter().map(|l| l.thickness).sum();
@@ -772,6 +787,8 @@ pub fn render(
                         let ty = c.project.element(solid.element).and_then(|e| c.project.element_type(e.type_id));
                         let material = ty.map_or("", |t| match &t.data {
                             TypeData::Roof { framing, .. } if solid.secondary => framing.material.as_str(),
+                            // The blocks between a slab's ribs.
+                            TypeData::Floor { .. } if solid.secondary => solid.material.as_deref().unwrap_or_default(),
                             data => data.cut_material(),
                         });
                         crate::cut::cut_fill(&mut d, c.project, material, pts, c.spacing, Some(solid.element));
@@ -788,6 +805,51 @@ pub fn render(
         }
     }
     d
+}
+
+/// The concrete of a slab with rooms in it, cut into its layers: `loops`
+/// are the outlines of the cut, those of the rooms too, and the layers run
+/// down from its top by their thicknesses.
+fn ribbed_layers(loops: &[Vec<DVec2>], layers: &[cc_core::Layer]) -> Vec<(String, Vec<DVec2>)> {
+    let edges: Vec<(DVec2, DVec2)> =
+        loops.iter().flat_map(|l| (0..l.len()).map(move |i| (l[i], l[(i + 1) % l.len()]))).collect();
+    let mut xs: Vec<f64> = loops.iter().flatten().map(|p| p.x).filter(|x| x.is_finite()).collect();
+    xs.sort_by(f64::total_cmp);
+    xs.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    let mut out: Vec<(String, Vec<DVec2>)> = Vec::new();
+    for w in xs.windows(2) {
+        let (x0, x1) = (w[0], w[1]);
+        let mut spans: Vec<(f64, f64)> = edges
+            .iter()
+            .filter(|(a, b)| a.x.min(b.x) <= x0 + 1e-6 && a.x.max(b.x) >= x1 - 1e-6 && (a.x - b.x).abs() > 1e-9)
+            .map(|(a, b)| {
+                let y = |x: f64| a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x);
+                (y(x0), y(x1))
+            })
+            .collect();
+        spans.sort_by(|p, q| (p.0 + p.1).total_cmp(&(q.0 + q.1)));
+        let Some(top) = spans.last().copied() else { continue };
+        for pair in spans.as_chunks::<2>().0 {
+            let [low, high] = *pair;
+            let mut depth = 0.0;
+            for l in layers {
+                let (from, to) = (depth, depth + l.thickness);
+                depth = to;
+                let at = |low: f64, high: f64, top: f64| ((top - to).max(low), (top - from).min(high));
+                let ((b0, t0), (b1, t1)) = (at(low.0, high.0, top.0), at(low.1, high.1, top.1));
+                if t0 - b0 > 1e-6 || t1 - b1 > 1e-6 {
+                    let ring = vec![
+                        DVec2::new(x0, b0.min(t0)),
+                        DVec2::new(x1, b1.min(t1)),
+                        DVec2::new(x1, t1),
+                        DVec2::new(x0, t0),
+                    ];
+                    out.push((l.material.clone(), ring));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The layers of the cut `poly` of a slab whose layers run down from its

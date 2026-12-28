@@ -85,6 +85,7 @@ pub mod sheets;
 pub mod site;
 pub mod sketch;
 pub mod slab_rebar;
+pub mod slabs;
 pub mod stair;
 pub mod steel;
 pub mod steel_building;

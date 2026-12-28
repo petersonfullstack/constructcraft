@@ -275,6 +275,8 @@ pub struct PlateRow {
     pub sizes: (f64, f64, f64),
     /// Cut to an outline that is no rectangle.
     pub shaped: bool,
+    /// Its holes and corners from one another ([`pattern`]).
+    pub pattern: Vec<i64>,
     pub steel: String,
     pub count: usize,
     /// Of one, kilograms.
@@ -318,7 +320,7 @@ fn mm10(v: f64) -> i64 {
 
 /// The plates of `joints`, those alike together, heaviest kinds first.
 pub fn plate_rows(project: &Project, geom: &ModelGeometry, joints: &[ElementId]) -> Vec<PlateRow> {
-    let mut rows: BTreeMap<(Part, i64, i64, i64, i64, String), PlateRow> = BTreeMap::new();
+    let mut rows: BTreeMap<(Part, i64, i64, i64, i64, Vec<i64>, String), PlateRow> = BTreeMap::new();
     for g in joints.iter().filter_map(|id| geom.connections.get(id)) {
         let steel = spec_of(project, g.element).steel;
         for p in g.own_plates() {
@@ -331,12 +333,14 @@ pub fn plate_rows(project: &Project, geom: &ModelGeometry, joints: &[ElementId])
                 (sizes.1 * 1e3).round() as i64,
                 (sizes.2 * 1e3).round() as i64,
                 (mass * 1e3).round() as i64,
+                pattern(p),
                 steel.clone(),
             );
             let row = rows.entry(key).or_insert_with(|| PlateRow {
                 part,
                 sizes,
                 shaped: p.is_shaped(),
+                pattern: pattern(p),
                 steel: steel.clone(),
                 count: 0,
                 mass,
@@ -345,6 +349,34 @@ pub fn plate_rows(project: &Project, geom: &ModelGeometry, joints: &[ElementId])
         }
     }
     rows.into_values().collect()
+}
+
+/// Whether `p` is one of the plates of the row `r`.
+pub(super) fn alike(r: &PlateRow, p: &Plate) -> bool {
+    let part = if p.part == Part::FlangeBottom { Part::FlangeTop } else { p.part };
+    let (a, b) = (r.sizes, p.sizes());
+    let near = |a: f64, b: f64, by: f64| (a - b).abs() < by;
+    r.part == part
+        && near(a.0, b.0, 1e-4)
+        && near(a.1, b.1, 1e-3)
+        && near(a.2, b.2, 1e-3)
+        && near(r.mass, mass_of(p), 2e-3)
+        && r.pattern == pattern(p)
+}
+
+/// What tells two plates of the same sides apart, whichever way they are
+/// turned: how far each hole is from the corners and the other holes, to
+/// the millimeter.
+fn pattern(p: &Plate) -> Vec<i64> {
+    let mut out = Vec::new();
+    for (ring, holes, _) in p.drilled() {
+        for (i, h) in holes.iter().enumerate() {
+            let all = ring.iter().chain(&holes[i + 1..]);
+            out.extend(all.map(|q| (h.distance(*q) * 1e3).round() as i64));
+        }
+    }
+    out.sort_unstable();
+    out
 }
 
 fn mass_of(p: &Plate) -> f64 {

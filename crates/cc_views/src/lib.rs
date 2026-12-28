@@ -23,6 +23,7 @@ pub mod export;
 mod fine_openings;
 pub mod fonts;
 pub mod format;
+pub mod formwork;
 pub mod graphics;
 pub mod hatch;
 pub mod interior;
@@ -323,8 +324,8 @@ pub fn generate_temporary(
         }
         ViewKind::Legend { types } => legend(project, types, view.scale),
         // Only what the view owns, added below, over the steel drawing it follows.
-        ViewKind::Drafting { steel: None } => Drawing2D::default(),
-        ViewKind::Drafting { steel: Some(what) } => steel::drawing(project, geom, view, what, label),
+        ViewKind::Drafting { structure: None } => Drawing2D::default(),
+        ViewKind::Drafting { structure: Some(what) } => steel::drawing(project, geom, view, what, label),
         ViewKind::Diagram { panel } => diagram::panel_diagram(project, geom, *panel, view.scale, label),
         // A schedule draws as a table, for sheets: the elements its phase shows.
         ViewKind::Schedule { .. } => schedule_on_sheet(project, geom, view, schedule::Split::default(), label, note)?,

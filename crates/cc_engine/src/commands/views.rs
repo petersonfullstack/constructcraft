@@ -7,7 +7,7 @@ use crate::refs::{self, Point, Ref, ScaleArg, point, positive};
 use crate::registry::{Command, CommandKind};
 use crate::session::Session;
 use crate::t;
-use cc_core::connection::SteelDrawing;
+use cc_core::StructureDrawing;
 use cc_core::{
     CameraState, CropSettings, Direction, Project, RenderSettings, ShadingSettings, SheetSize, View, ViewCategory,
     ViewId, ViewKind, Viewport,
@@ -272,7 +272,7 @@ impl Command for ViewCreate {
             }
             "drafting" => {
                 let n = count(p, ViewCategory::Drafting) + 1;
-                (t!("default-drafting-name", "n" => n), 10, ViewKind::Drafting { steel: None }, t!("tx-new-view"))
+                (t!("default-drafting-name", "n" => n), 10, ViewKind::Drafting { structure: None }, t!("tx-new-view"))
             }
             "joint_detail" => {
                 let Some(raw) = self.connection else {
@@ -284,17 +284,27 @@ impl Command for ViewCreate {
                 }
                 let (p, geom) = s.project_and_geometry();
                 let (name, what) = super::steel::joint_detail(p, geom, id);
-                (name, 10, ViewKind::Drafting { steel: Some(what) }, t!("tx-new-view"))
+                (name, 10, ViewKind::Drafting { structure: Some(what) }, t!("tx-new-view"))
             }
             "base_plan" => {
                 let level = refs::level_or_first(p, self.level.as_ref())?;
                 let name = t!("default-bases-name", "level" => p.level_name(level));
-                let steel = Some(SteelDrawing::Bases { level });
-                (name, 50, ViewKind::Drafting { steel }, t!("tx-new-view"))
+                let structure = Some(StructureDrawing::Bases { level });
+                (name, 50, ViewKind::Drafting { structure }, t!("tx-new-view"))
+            }
+            "slab_plan" | "foundation_plan" => {
+                let level = refs::level_or_first(p, self.level.as_ref())?;
+                let of = p.level_name(level);
+                let (name, structure) = if self.kind == "slab_plan" {
+                    (t!("default-slabs-name", "level" => of), StructureDrawing::Slabs { level })
+                } else {
+                    (t!("default-foundations-name", "level" => of), StructureDrawing::Foundations { level })
+                };
+                (name, 50, ViewKind::Drafting { structure: Some(structure) }, t!("tx-new-view"))
             }
             "steel_list" => {
-                let steel = Some(SteelDrawing::Materials {});
-                (t!("default-steel-list-name"), 1, ViewKind::Drafting { steel }, t!("tx-new-view"))
+                let structure = Some(StructureDrawing::Materials {});
+                (t!("default-steel-list-name"), 1, ViewKind::Drafting { structure }, t!("tx-new-view"))
             }
             "schedule" => {
                 let category = refs::category(self.category.as_deref().unwrap_or("wall"))?;

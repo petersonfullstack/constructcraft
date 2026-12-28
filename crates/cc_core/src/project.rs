@@ -414,6 +414,7 @@ impl Project {
                 n(slab),
                 TypeData::Floor {
                     layers: vec![finish(&n("tpl-mat-screed"), screed), layer(&n("tpl-mat-concrete"), concrete)],
+                    system: None,
                 },
             ),
             (n("tpl-type-ceiling-gypsum"), TypeData::Ceiling { thickness: s.ceiling, material: n("tpl-mat-gypsum") }),
@@ -2054,16 +2055,18 @@ pub fn template_default(key: &str) -> &'static str {
 /// Whether elements of `category` have a body whose geometry can be joined.
 pub fn can_join_geometry(category: crate::Category) -> bool {
     use crate::Category::*;
-    matches!(category, Wall | Floor | Ceiling | Roof | Column | Beam | Stair | Railing | Component)
+    matches!(category, Wall | Floor | Ceiling | Roof | Column | Beam | Stair | Railing | Component | Foundation)
 }
 
 /// How strongly an element cuts the elements it is joined with: of two
-/// joined elements, the higher cuts the lower. Structural columns and beams
+/// joined elements, the higher cuts the lower. Foundations cut what runs
+/// into them (a strap beam); structural columns and beams
 /// cut hosts (walls, roofs, ceilings, floors); floors, ceilings and roofs cut
 /// walls; walls cut architectural columns.
 pub fn join_priority(element: &crate::Element) -> u8 {
     use crate::ElementKind::*;
     match &element.kind {
+        Foundation(_) => 8,
         Column(c) if c.structural => 7,
         Beam(_) => 6,
         Floor(_) => 5,

@@ -34,9 +34,14 @@ pub struct CapBottomBars {
     /// meters (default 0.15; 6" in imperial projects).
     #[serde(default)]
     pub spacing: Option<f64>,
-    /// Caps of four piles: also a band across each diagonal of the square (default false).
+    /// Caps of four, five in a square, and six or seven in a hexagon: also a band across each diagonal
+    /// (default false).
     #[serde(default)]
     pub diagonals: Option<bool>,
+    /// Caps with bands: also a mesh over them, its bars this far apart both ways, meters (default: none
+    /// over three and four piles, 0.2 over more).
+    #[serde(default)]
+    pub mesh: Option<f64>,
     /// The legs the bars' ends turn up the side faces by, meters, at most to the top less the
     /// cover (default: 20 bar diameters; 0 for straight bars).
     #[serde(default)]
@@ -254,6 +259,10 @@ impl Command for PileCapRebarCreate {
                 spacing: spacing(b.spacing.unwrap_or(default_spacing), "bottom: spacing")?,
                 diagonals: b.diagonals.unwrap_or(false),
                 bend: length(b.bend.unwrap_or(20.0 * diameter(p, ty)), "bottom: bend", pile_bars::MAX_BEND)?,
+                mesh: match b.mesh {
+                    Some(v) if v != 0.0 => spacing(v, "bottom: mesh")?,
+                    _ => 0.0,
+                },
             };
             sets.push((ty, layout, spliced(ty)?));
         }
@@ -284,6 +293,7 @@ impl Command for PileCapRebarCreate {
             }
             None => None,
         };
+        let says_mesh = self.bottom.as_ref().is_some_and(|b| b.get("mesh").is_some_and(|m| !m.is_null()));
         let mut todo: Todo = Vec::new();
         let mut reinforced = 0;
         for e in caps {
@@ -292,7 +302,18 @@ impl Command for PileCapRebarCreate {
                 continue;
             }
             reinforced += 1;
-            todo.extend(sets.iter().map(|(ty, layout, splice)| (e.id, e.level, *ty, layout.clone(), *splice)));
+            let piles = p.pile_cap(e).map_or(0, |c| c.cap.positions().len());
+            todo.extend(sets.iter().map(|(ty, layout, splice)| {
+                let mut layout = layout.clone();
+                // Between the bands of five piles and more there is concrete with nothing in it.
+                if let RebarLayout::CapBottom { mesh, .. } = &mut layout
+                    && !says_mesh
+                    && piles > 4
+                {
+                    *mesh = 0.2;
+                }
+                (e.id, e.level, *ty, layout, *splice)
+            }));
             // Stirrups across a cap of two piles or of a line only.
             if let (Some((ty, layout)), Some(c)) = (&stirrups, p.pile_cap(e))
                 && cc_geom::pile::cap_is_beam_like(c.cap.layout, c.cap.positions().len())

@@ -1,4 +1,4 @@
-//! The drawings of the steel structure ([`cc_core::connection::SteelDrawing`]):
+//! The drawings of the steel structure ([`cc_core::StructureDrawing`]):
 //! a connection in detail, the plan of the base plates and the lists of what
 //! the structure is made of. They are made from the model each time.
 //!
@@ -6,50 +6,58 @@
 //! the front and from above as its parts need, with its bolts and holes by
 //! their centers, its welds in AWS A2.4 symbols and its parts listed.
 
+mod colored;
 mod takeoff;
 
 pub use takeoff::{BoltRow, Member, Piece, PlateRow, Takeoff, bolt_length, bolt_rows, marks, plate_rows, takeoff};
 
-use crate::projected::{Frame, Look, render};
+use crate::projected::Frame;
 use crate::schedule::{Cell, Row, Split, Table, drawing_split};
 use crate::{Anchor, Drawing2D, LineStyle, format};
-use cc_core::connection::{Connection, ConnectionKind as K, SteelDrawing};
-use cc_core::{ColumnAlign, DetailLevel, ElementId, ElementKind, LevelId, Project, View, VisualStyle};
+use cc_core::StructureDrawing;
+use cc_core::connection::{Connection, ConnectionKind as K};
+use cc_core::{ColumnAlign, ElementId, ElementKind, LevelId, Project, View};
 use cc_geom::ModelGeometry;
 use cc_geom::connection::{Block, ConnectionGeom, Part, Plate, WeldKind};
 use glam::{DVec2, DVec3};
 use std::collections::BTreeMap;
 
-type Label<'a> = &'a dyn Fn(&str) -> String;
+pub type Label<'a> = &'a dyn Fn(&str) -> String;
 
 const TEXT: f64 = 2.0;
 const NOTE: f64 = 2.2;
 const TITLE: f64 = 3.5;
 /// Between dimension lines, and from the drawing to the first, paper mm.
-const STEP: f64 = 6.0;
+pub(crate) const STEP: f64 = 6.0;
 /// How much of its members a detail shows round the joint, meters.
 const AROUND: f64 = 0.12;
+/// The same in three dimensions, where the members say what they are.
+const ROUND_ABOUT: f64 = 0.28;
+/// How wide a row of a detail's views goes, paper mm: with its lists beside them, an A3 sheet.
+const ROW: f64 = 245.0;
 const RED: [u8; 3] = [190, 30, 30];
 
 pub(crate) fn drawing(
     project: &Project,
     geom: &ModelGeometry,
     view: &View,
-    what: &SteelDrawing,
+    what: &StructureDrawing,
     label: Label,
 ) -> Drawing2D {
     match what {
-        SteelDrawing::Joint { connection, mark } => {
+        StructureDrawing::Joint { connection, mark } => {
             let id = stands_for(project, geom, *connection, mark, label);
             joint(project, geom, id, view.scale, label)
         }
-        SteelDrawing::Bases { level } => bases(project, geom, *level, view, label),
-        SteelDrawing::Materials {} => materials(project, geom, view.scale, label),
+        StructureDrawing::Bases { level } => bases(project, geom, *level, view, label),
+        StructureDrawing::Materials {} => materials(project, geom, view.scale, label),
+        StructureDrawing::Slabs { level } => crate::formwork::slab_plan(project, geom, *level, view, label),
+        StructureDrawing::Foundations { level } => crate::formwork::foundation_plan(project, geom, *level, view, label),
     }
 }
 
 /// Millimeters, to a tenth when there is one.
-fn mm(v: f64) -> String {
+pub(crate) fn mm(v: f64) -> String {
     let v = v * 1000.0;
     format::number(v, usize::from((v - v.round()).abs() > 0.049))
 }
@@ -110,7 +118,19 @@ pub fn part_key(part: Part) -> &'static str {
 
 /// Dimensions between the points `at` (along `u`, in order) of a line
 /// through `from`, offset `off` along `v` from it; `k` meters a paper mm.
-fn chain(d: &mut Drawing2D, from: DVec2, u: DVec2, v: DVec2, at: &[f64], off: f64, k: f64) {
+pub(crate) fn chain(d: &mut Drawing2D, from: DVec2, u: DVec2, v: DVec2, at: &[f64], off: f64, k: f64) {
+    chain_as(d, (from, u, v), at, off, k, 1.0);
+}
+
+/// The same of what is drawn `enlarged` times its size, which its texts give.
+pub(crate) fn chain_as(
+    d: &mut Drawing2D,
+    (from, u, v): (DVec2, DVec2, DVec2),
+    at: &[f64],
+    off: f64,
+    k: f64,
+    enlarged: f64,
+) {
     let mut at: Vec<f64> = at.to_vec();
     at.sort_by(f64::total_cmp);
     at.dedup_by(|a, b| (*a - *b).abs() < 5e-4);
@@ -140,7 +160,7 @@ fn chain(d: &mut Drawing2D, from: DVec2, u: DVec2, v: DVec2, at: &[f64], off: f6
     let up = dir.perp();
     let mut raised = false;
     for w in at.windows(2) {
-        let text = mm(w[1] - w[0]);
+        let text = mm((w[1] - w[0]) / enlarged);
         let room = (w[1] - w[0]) / k;
         let need = text.chars().count() as f64 * TEXT * 0.62 + 1.0;
         // Beside another as narrow, on the other side of the line.
@@ -194,8 +214,8 @@ fn weld_symbol(d: &mut Drawing2D, w: &cc_geom::connection::Weld, at: DVec2, knee
 
 // ---- A connection -----------------------------------------------------------
 
-/// The joint and what is round it, cut out of the model.
-fn piece(geom: &ModelGeometry, g: &ConnectionGeom, axes: (DVec3, DVec3, DVec3, DVec3)) -> ModelGeometry {
+/// The joint and what is `around` it, meters, cut out of the model.
+fn piece(geom: &ModelGeometry, g: &ConnectionGeom, axes: (DVec3, DVec3, DVec3, DVec3), around: f64) -> ModelGeometry {
     let (at, x, y, z) = axes;
     let local = |p: DVec3| DVec3::new((p - at).dot(x), (p - at).dot(y), (p - at).dot(z));
     let (mut lo, mut hi) = (DVec3::ZERO, DVec3::ZERO);
@@ -203,8 +223,8 @@ fn piece(geom: &ModelGeometry, g: &ConnectionGeom, axes: (DVec3, DVec3, DVec3, D
     for p in g.plates.iter().flat_map(Plate::faces).flatten().chain(ends).map(local) {
         (lo, hi) = (lo.min(p), hi.max(p));
     }
-    lo -= DVec3::splat(AROUND);
-    hi += DVec3::splat(AROUND);
+    lo -= DVec3::splat(around);
+    hi += DVec3::splat(around);
     let mid = (lo + hi) / 2.0;
     let bounds = Block { center: at + x * mid.x + y * mid.y + z * mid.z, x, y, size: hi - lo };
     let window = bounds.faces();
@@ -360,8 +380,9 @@ fn aspect(
     project: &Project,
     geom: &ModelGeometry,
     g: &ConnectionGeom,
-    model: &ModelGeometry,
+    (model, bolts): (&ModelGeometry, &[cc_geom::Solid]),
     a: &Aspect,
+    rows: &[PlateRow],
     k: f64,
     label: Label,
 ) -> Drawing2D {
@@ -374,8 +395,7 @@ fn aspect(
         frame.origin = at - forward * cut;
         frame.near = Some(0.0);
     }
-    let look = Look { style: VisualStyle::HiddenLine, detail: DetailLevel::Fine, ..Look::plain() };
-    let mut d = render(model, &frame, None, look, &project.fill_patterns);
+    let mut d = colored::view(project, g, model, bolts, &frame, (true, k));
     let Some((lo, hi)) = d.bounds() else { return d };
     let project2 = |p: DVec3| frame.project(p);
     let id = Some(g.element);
@@ -386,23 +406,17 @@ fn aspect(
         let r = b.shank.diameter / 2.0;
         if along > 0.999 {
             let c = project2(b.shank.a);
-            d.arc(c, r, 0.0, std::f64::consts::TAU, LineStyle::Projection, id);
             let arm = r + 1.5 * k;
             d.line(c - DVec2::X * arm, c + DVec2::X * arm, LineStyle::Center, id);
             d.line(c - DVec2::Y * arm, c + DVec2::Y * arm, LineStyle::Center, id);
         } else if along < 1e-3 {
-            // From the side: its axis, head and nuts, and an anchor's whole rod.
+            // From the side: its axis, and an anchor's whole rod.
             let (p, q) = (project2(b.shank.a), project2(b.shank.b));
             let u = (q - p).normalize_or_zero();
             d.line(p - u * (2.0 * k), q + u * (2.0 * k), LineStyle::Center, id);
-            let rods = b.nuts.iter().map(|n| (n, true)).chain(anchors.then_some((&b.shank, false)));
-            for (rod, solid) in rods {
-                let (p, q, h) = (project2(rod.a), project2(rod.b), u.perp() * (rod.diameter / 2.0));
-                let ring = vec![p + h, q + h, q - h, p - h];
-                if solid {
-                    d.fill(ring.clone(), [70, 74, 80, 255], id);
-                }
-                d.polyline(&ring, true, LineStyle::Projection, id);
+            if anchors {
+                let h = u.perp() * r;
+                d.polyline(&[p + h, q + h, q - h, p - h], true, LineStyle::Projection, id);
             }
         }
     }
@@ -488,6 +502,7 @@ fn aspect(
         chain(&mut d, DVec2::new(wide - STEP * k, 0.0), DVec2::Y, DVec2::X, &zs, STEP * k, k);
     }
     if a.welds {
+        colored::numbers(&mut d, g, rows, &frame, (lo, hi), k);
         let mut seen = Vec::new();
         let mut n = 0.0;
         for w in &g.welds {
@@ -523,24 +538,83 @@ fn joint(project: &Project, geom: &ModelGeometry, id: ElementId, scale: u32, lab
     let Some((at, along, _)) = g.seat else { return d };
     let flat = DVec3::new(along.x, along.y, 0.0).try_normalize();
     let x = flat.or_else(|| g.seat.map(|s| s.2)).unwrap_or(DVec3::X);
-    let model = piece(geom, g, (at, x, DVec3::Z.cross(x), DVec3::Z));
-    let mut right = 0.0;
-    let mut low: f64 = 0.0;
-    for a in aspects(project, g) {
-        let part = aspect(project, geom, g, &model, &a, k, label);
-        let Some((lo, hi)) = part.bounds() else { continue };
-        let shift = DVec2::new(right - lo.x, -hi.y);
-        d.prims.extend(part.prims.iter().map(|p| p.mapped(|q| q + shift)));
-        right += hi.x - lo.x + 10.0 * k;
-        low = low.min(lo.y - hi.y);
+    let axes = (at, x, DVec3::Z.cross(x), DVec3::Z);
+    let (rows, bolts) = (plate_rows(project, geom, &[id]), colored::bolts(g));
+    // The joint in three dimensions, then its views in a row.
+    let frame = colored::from_corner(g, at, x);
+    let mut whole = colored::view(project, g, &piece(geom, g, axes, ROUND_ABOUT), &bolts, &frame, (false, k));
+    if let Some((lo, hi)) = whole.bounds() {
+        whole.text_at(
+            DVec2::new((lo.x + hi.x) / 2.0, lo.y - 6.0 * k),
+            label("steel-view-3d"),
+            NOTE,
+            Anchor::CenterBottom,
+            0.0,
+        );
+    }
+    let gap = 10.0 * k;
+    let (mut right, mut top, mut low, mut widest) = (0.0, 0.0, 0.0_f64, 0.0_f64);
+    let model = piece(geom, g, axes, AROUND);
+    let views = aspects(project, g);
+    let views = views.iter().map(|a| aspect(project, geom, g, (&model, &bolts), a, &rows, k, label));
+    for part in std::iter::once(whole).chain(views) {
+        let wide = part.bounds().map_or(0.0, |(lo, hi)| hi.x - lo.x);
+        // On to the next row when it does not fit in this one.
+        if right > 0.0 && right + wide > ROW * k {
+            (right, top) = (0.0, low - gap);
+        }
+        if let Some((lo, hi)) = colored::put(&mut d, DVec2::new(right, top), part) {
+            (right, low, widest) = (hi.x + gap, low.min(lo.y), widest.max(hi.x));
+        }
+    }
+    let mut params = c.params;
+    params.reset_out_of_range(c.kind);
+    let hole = params.hole_diameter();
+    // Each plate on its own, twice as large while they go under the views.
+    let plates = |by: f64| colored::apart(g, &rows, hole, by, k, label);
+    let wide = |d: &Drawing2D| d.bounds().map_or(0.0, |(lo, hi)| hi.x - lo.x);
+    let large = plates(2.0);
+    let (plates, by) = if wide(&large) <= ROW * k { (large, 2) } else { (plates(1.0), 1) };
+    let mut top = low - gap;
+    if !rows.is_empty() {
+        let title = format!(
+            "{} 1:{}",
+            label("steel-plates-apart"),
+            format::number(f64::from(scale.max(1)) / f64::from(by), usize::from(scale % by != 0))
+        );
+        d.text_at(DVec2::new(0.0, top - NOTE * k), title, NOTE + 0.4, Anchor::LeftBottom, 0.0);
+        top -= 7.0 * k;
+        if let Some((_, hi)) = colored::put(&mut d, DVec2::new(0.0, top), plates) {
+            widest = widest.max(hi.x);
+        }
     }
     // What it is, how many there are and what it takes.
     let marks = marks(project, geom, label);
     let name = marks.get(&id).cloned().unwrap_or_default();
     let alike = marks.values().filter(|m| **m == name).count();
-    let mut y = low - 10.0 * k;
+    // Beside the views: its lists, then what is written.
+    let side = widest + gap;
+    let mut lists = Vec::new();
+    if !rows.is_empty() {
+        lists.push(("steel-plates", plates_table(&rows, true, label)));
+    }
+    let bolts = bolt_rows(project, geom, &[id]);
+    if !bolts.is_empty() {
+        lists.push(("steel-bolts", bolts_table(&bolts, label)));
+    }
+    if !g.welds.is_empty() {
+        lists.push(("steel-welds", welds_table(g, &c.spec.electrode, label)));
+    }
+    let mut y = 0.0;
+    for (title, t) in lists {
+        let part = drawing_split(&t, &label(title), scale, label, &|_| String::new(), Split::default());
+        if let Some((lo, _)) = colored::put(&mut d, DVec2::new(side, y), part) {
+            y = lo.y - 6.0 * k;
+        }
+    }
+    y -= TITLE * k;
     let mut write = |d: &mut Drawing2D, text: String, size: f64, color: Option<[u8; 3]>| {
-        d.styled_text(DVec2::new(0.0, y), text, size, (Anchor::LeftBottom, 0.0), None, (color, &Default::default()));
+        d.styled_text(DVec2::new(side, y), text, size, (Anchor::LeftBottom, 0.0), None, (color, &Default::default()));
         y -= size * 1.8 * k;
     };
     write(&mut d, format!("{name} – {} ({alike}x)", label(c.kind.key())), TITLE, None);
@@ -550,24 +624,6 @@ fn joint(project: &Project, geom: &ModelGeometry, id: ElementId, scale: u32, lab
         write(&mut d, format!("{}: {}", label("steel-other-profile"), c.spec.profile), NOTE, Some(RED));
     } else if !c.spec.standard.is_empty() {
         write(&mut d, format!("{}: {}", label("steel-standard"), c.spec.standard), NOTE, None);
-    }
-    for r in plate_rows(project, geom, &[id]) {
-        let steel = if r.steel.is_empty() { String::new() } else { format!(" – {}", r.steel) };
-        let text = format!("{}x {} {}{steel}", r.count, label(part_key(r.part)), plate_text(r.part, r.sizes));
-        write(&mut d, text, NOTE, None);
-    }
-    for r in bolt_rows(project, geom, &[id]) {
-        let what = label(if r.anchor { "steel-anchor" } else { "steel-bolt" });
-        let text = format!("{}x {what} Ø{} x {} {}", r.count, mm(r.diameter), mm(r.length), r.grade);
-        write(&mut d, text.trim_end().to_string(), NOTE, None);
-    }
-    if !g.bolts.is_empty() {
-        let mut params = c.params;
-        params.reset_out_of_range(c.kind);
-        write(&mut d, format!("{} Ø{}", label("steel-holes"), mm(params.hole_diameter())), NOTE, None);
-    }
-    if !c.spec.electrode.is_empty() && !g.welds.is_empty() {
-        write(&mut d, format!("{} {}", label("steel-electrode"), c.spec.electrode), NOTE, None);
     }
     if g.welds.iter().any(|w| w.kind == WeldKind::Unsized) {
         write(&mut d, label("steel-weld-unsized"), NOTE, None);
@@ -582,12 +638,121 @@ fn joint(project: &Project, geom: &ModelGeometry, id: ElementId, scale: u32, lab
     }
     write(&mut d, label("steel-in-mm"), NOTE, None);
     write(&mut d, label("steel-not-checked"), NOTE + 0.6, Some(RED));
+    let legend = colored::legend(g, k, label);
+    colored::put(&mut d, DVec2::new(side, y), legend);
     d
+}
+
+pub(crate) fn cells(all: Vec<String>) -> Vec<Cell> {
+    all.into_iter().map(Cell::Text).collect()
+}
+
+/// The plates, with the numbers a detail gives them when `numbered`.
+fn plates_table(plates: &[PlateRow], numbered: bool, label: Label) -> Table {
+    let weight: f64 = plates.iter().map(|r| r.mass * r.count as f64).sum();
+    let count: usize = plates.iter().map(|r| r.count).sum();
+    let rows = plates
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let mut what = label(part_key(r.part));
+            if r.shaped {
+                what = format!("{what} ({})", label("steel-shaped"));
+            }
+            if numbered {
+                what = format!("{} {} – {what}", label("steel-number"), i + 1);
+            }
+            Row::new(
+                ElementId(0),
+                cells(vec![
+                    what,
+                    plate_text(r.part, r.sizes),
+                    r.steel.clone(),
+                    r.count.to_string(),
+                    kg(r.mass),
+                    kg(r.mass * r.count as f64),
+                ]),
+            )
+        })
+        .collect();
+    let blank = String::new;
+    table(
+        vec![
+            "steel-col-part",
+            "steel-col-size",
+            "steel-col-steel",
+            "steel-col-count",
+            "steel-col-mass-each",
+            "steel-col-mass",
+        ],
+        rows,
+        vec![label("steel-total"), blank(), blank(), count.to_string(), blank(), kg(weight)],
+    )
+}
+
+fn bolts_table(bolts: &[BoltRow], label: Label) -> Table {
+    let rows = bolts
+        .iter()
+        .map(|r| {
+            Row::new(
+                ElementId(0),
+                cells(vec![
+                    label(if r.anchor { "steel-anchor" } else { "steel-bolt" }),
+                    format!("Ø{}", mm(r.diameter)),
+                    r.grade.clone(),
+                    if r.anchor { "–".into() } else { mm(r.grip) },
+                    mm(r.length),
+                    r.count.to_string(),
+                    r.nuts.to_string(),
+                    r.washers.to_string(),
+                ]),
+            )
+        })
+        .collect();
+    table(
+        vec![
+            "steel-col-kind",
+            "steel-col-diameter",
+            "steel-col-grade",
+            "steel-col-grip",
+            "steel-col-least-length",
+            "steel-col-count",
+            "steel-col-nuts",
+            "steel-col-washers",
+        ],
+        rows,
+        Vec::new(),
+    )
+}
+
+/// The welds of a joint, those alike together, both sides counted.
+fn welds_table(g: &ConnectionGeom, electrode: &str, label: Label) -> Table {
+    let mut all: Vec<(String, bool, f64)> = Vec::new();
+    for w in g.welds.iter().filter(|w| !w.shared) {
+        let kind = match w.kind {
+            WeldKind::Fillet => format!("{} {}", label("steel-weld-fillet"), mm(w.leg)),
+            WeldKind::Unsized => format!("{} ?", label("steel-weld-fillet")),
+            WeldKind::Penetration => label("steel-weld-through"),
+        };
+        let long = w.length * if w.both { 2.0 } else { 1.0 };
+        match all.iter_mut().find(|a| a.0 == kind && a.1 == w.field) {
+            Some(a) => a.2 += long,
+            None => all.push((kind, w.field, long)),
+        }
+    }
+    let rows = all
+        .into_iter()
+        .map(|(kind, field, long)| {
+            let place = label(if field { "steel-in-field" } else { "steel-in-shop" });
+            Row::new(ElementId(0), cells(vec![kind, place, mm(long), electrode.to_string()]))
+        })
+        .collect();
+    table(vec!["steel-col-kind", "steel-col-place", "steel-col-weld-length", "steel-electrode"], rows, Vec::new())
 }
 
 // ---- The bases ----------------------------------------------------------------
 
-fn table(headers: Vec<&'static str>, rows: Vec<Row>, totals: Vec<String>) -> Table {
+pub(crate) fn table(headers: Vec<&'static str>, rows: Vec<Row>, totals: Vec<String>) -> Table {
     let align = headers.iter().enumerate().map(|(i, _)| if i == 0 { ColumnAlign::Auto } else { ColumnAlign::Center });
     Table { align: align.collect(), headers, rows, totals, ..Default::default() }
 }
@@ -700,7 +865,7 @@ fn bases(project: &Project, geom: &ModelGeometry, level: LevelId, view: &View, l
 }
 
 /// Dimensions between the parallel grids, inside the end they start at.
-fn grid_chains(d: &mut Drawing2D, project: &Project, k: f64) {
+pub(crate) fn grid_chains(d: &mut Drawing2D, project: &Project, k: f64) {
     let grids: Vec<(DVec2, DVec2)> = project
         .elements
         .values()
@@ -791,76 +956,11 @@ pub fn material_tables(project: &Project, geom: &ModelGeometry, label: Label) ->
     let weight: f64 = plates.iter().map(|r| r.mass * r.count as f64).sum();
     let nobody = ElementId(0);
     if !plates.is_empty() {
-        let rows = plates
-            .iter()
-            .map(|r| {
-                let mut what = label(part_key(r.part));
-                if r.shaped {
-                    what = format!("{what} ({})", label("steel-shaped"));
-                }
-                let cells = vec![
-                    what,
-                    plate_text(r.part, r.sizes),
-                    r.steel.clone(),
-                    r.count.to_string(),
-                    kg(r.mass),
-                    kg(r.mass * r.count as f64),
-                ];
-                Row::new(nobody, text(cells))
-            })
-            .collect();
-        let count: usize = plates.iter().map(|r| r.count).sum();
-        out.push((
-            "steel-plates",
-            table(
-                vec![
-                    "steel-col-part",
-                    "steel-col-size",
-                    "steel-col-steel",
-                    "steel-col-count",
-                    "steel-col-mass-each",
-                    "steel-col-mass",
-                ],
-                rows,
-                vec![label("steel-total"), blank(), blank(), count.to_string(), blank(), kg(weight)],
-            ),
-        ));
+        out.push(("steel-plates", plates_table(&plates, false, label)));
     }
     let bolts = bolt_rows(project, geom, &t.joints);
     if !bolts.is_empty() {
-        let rows = bolts
-            .iter()
-            .map(|r| {
-                let cells = vec![
-                    label(if r.anchor { "steel-anchor" } else { "steel-bolt" }),
-                    format!("Ø{}", mm(r.diameter)),
-                    r.grade.clone(),
-                    if r.anchor { "–".into() } else { mm(r.grip) },
-                    mm(r.length),
-                    r.count.to_string(),
-                    r.nuts.to_string(),
-                    r.washers.to_string(),
-                ];
-                Row::new(nobody, text(cells))
-            })
-            .collect();
-        out.push((
-            "steel-bolts",
-            table(
-                vec![
-                    "steel-col-kind",
-                    "steel-col-diameter",
-                    "steel-col-grade",
-                    "steel-col-grip",
-                    "steel-col-least-length",
-                    "steel-col-count",
-                    "steel-col-nuts",
-                    "steel-col-washers",
-                ],
-                rows,
-                Vec::new(),
-            ),
-        ));
+        out.push(("steel-bolts", bolts_table(&bolts, label)));
     }
     let pieces: f64 = t.pieces.iter().map(|p| p.mass).sum();
     if !t.pieces.is_empty() {

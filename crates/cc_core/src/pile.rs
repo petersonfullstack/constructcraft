@@ -78,16 +78,19 @@ pub enum PileKind {
     PrecastDriven,
     /// Steel sections or tubes driven into the ground.
     Steel,
+    /// A shaft wide enough to be dug or inspected by a person, usually with a widened base.
+    Caisson,
     Other,
 }
 
 impl PileKind {
-    pub const ALL: [PileKind; 6] = [
+    pub const ALL: [PileKind; 7] = [
         PileKind::Bored,
         PileKind::ContinuousFlightAuger,
         PileKind::Micro,
         PileKind::PrecastDriven,
         PileKind::Steel,
+        PileKind::Caisson,
         PileKind::Other,
     ];
 
@@ -99,6 +102,7 @@ impl PileKind {
             PileKind::Micro => "pile-kind-micro",
             PileKind::PrecastDriven => "pile-kind-precast",
             PileKind::Steel => "pile-kind-steel",
+            PileKind::Caisson => "pile-kind-caisson",
             PileKind::Other => "pile-kind-other",
         }
     }
@@ -111,6 +115,7 @@ impl PileKind {
             PileKind::Micro => "micro",
             PileKind::PrecastDriven => "precast",
             PileKind::Steel => "steel",
+            PileKind::Caisson => "caisson",
             PileKind::Other => "other",
         }
     }
@@ -296,6 +301,16 @@ pub enum PileLayout {
     Square,
     /// `count` piles along `u`, `spacing` apart, centered.
     Line { count: u32 },
+    /// Five piles: one at the center and four `spacing` from it, at the
+    /// corners of a square.
+    Quincunx,
+    /// Piles at the corners of a regular pentagon of side `spacing`, the
+    /// first on `+u`, and with `center` one more in its middle.
+    Pentagon { center: bool },
+    /// The same at the corners of a regular hexagon.
+    Hexagon { center: bool },
+    /// `rows` lines of `columns` piles along `u`, `spacing` apart both ways, centered.
+    Grid { columns: u32, rows: u32 },
     /// `count` piles on a circle of `radius`, the first on `+u`: a round
     /// cap (`radius` plus the edge distance), or a ring `ring_width` wide
     /// centered on the circle.
@@ -316,6 +331,10 @@ impl PileLayout {
             PileLayout::Triangle => 3,
             PileLayout::Square => 4,
             PileLayout::Line { count } | PileLayout::Circle { count, .. } => count,
+            PileLayout::Quincunx => 5,
+            PileLayout::Pentagon { center } => 5 + u32::from(center),
+            PileLayout::Hexagon { center } => 6 + u32::from(center),
+            PileLayout::Grid { columns, rows } => columns.saturating_mul(rows),
         }
     }
 
@@ -327,6 +346,12 @@ impl PileLayout {
             PileLayout::Triangle => "pile-layout-triangle",
             PileLayout::Square => "pile-layout-square",
             PileLayout::Line { .. } => "pile-layout-line",
+            PileLayout::Quincunx => "pile-layout-quincunx",
+            PileLayout::Pentagon { center: false } => "pile-layout-pentagon",
+            PileLayout::Pentagon { center: true } => "pile-layout-pentagon-center",
+            PileLayout::Hexagon { center: false } => "pile-layout-hexagon",
+            PileLayout::Hexagon { center: true } => "pile-layout-hexagon-center",
+            PileLayout::Grid { .. } => "pile-layout-grid",
             PileLayout::Circle { ring_width: Some(_), .. } => "pile-layout-ring",
             PileLayout::Circle { .. } => "pile-layout-circle",
         }
@@ -376,6 +401,29 @@ impl CapOutline {
             CapOutline::Ring { inner, outer } => vec![circle(*outer), circle(*inner)],
         }
     }
+}
+
+/// The radius of the circle through the corners of a regular polygon of `n` sides of 1.
+fn ring_radius(n: u32) -> f64 {
+    0.5 / (PI / f64::from(n)).sin()
+}
+
+/// Piles at the corners of a regular polygon of `n` sides of `s`, the first
+/// on `+u`, and one in the middle after them.
+fn ring_of(n: u32, s: f64, center: bool) -> Vec<DVec2> {
+    let corner = |i: u32| DVec2::from_angle(f64::from(i) * 2.0 * PI / f64::from(n)) * (s * ring_radius(n));
+    (0..n).map(corner).chain(center.then_some(DVec2::ZERO)).collect()
+}
+
+/// The regular polygon whose sides lie `e` off those of one of `n` sides of `s`.
+fn around(n: u32, s: f64, e: f64) -> Vec<DVec2> {
+    let r = s * ring_radius(n) + e / (PI / f64::from(n)).cos();
+    (0..n).map(|i| DVec2::from_angle(f64::from(i) * 2.0 * PI / f64::from(n)) * r).collect()
+}
+
+/// The columns and the rows of a grid of piles within their limits.
+fn grid_size(columns: u32, rows: u32) -> (u32, u32) {
+    (columns.clamp(2, 8), rows.clamp(2, 8))
 }
 
 /// Area of a simple polygon of either winding.
@@ -436,6 +484,17 @@ impl PileCap {
                 let mid = f64::from(n - 1) / 2.0;
                 (0..n).map(|i| DVec2::new((f64::from(i) - mid) * s, 0.0)).collect()
             }
+            PileLayout::Quincunx => {
+                let h = s / 2f64.sqrt();
+                vec![DVec2::new(-h, -h), DVec2::new(h, -h), DVec2::new(h, h), DVec2::new(-h, h), DVec2::ZERO]
+            }
+            PileLayout::Pentagon { center } => ring_of(5, s, center),
+            PileLayout::Hexagon { center } => ring_of(6, s, center),
+            PileLayout::Grid { columns, rows } => {
+                let (n, m) = grid_size(columns, rows);
+                let at = |i: u32, n: u32| (f64::from(i) - f64::from(n - 1) / 2.0) * s;
+                (0..m).flat_map(|k| (0..n).map(move |i| DVec2::new(at(i, n), at(k, m)))).collect()
+            }
             PileLayout::Circle { count, radius, .. } => {
                 let n = count.clamp(1, MAX_PILES);
                 (0..n).map(|i| DVec2::from_angle(f64::from(i) * 2.0 * PI / f64::from(n)) * radius).collect()
@@ -444,7 +503,9 @@ impl PileCap {
     }
 
     /// The cap's plan in its frame: a rectangle `edge_distance` around the
-    /// piles of one, two, four and a line; for three, the triangle whose
+    /// piles of one, two, four, five in a square, a grid and a line; the
+    /// pentagon or the hexagon whose sides lie `edge_distance` off the piles
+    /// at its corners; for three, the triangle whose
     /// sides lie `edge_distance` off the piles with its corners cut square
     /// `edge_distance` past the corner piles; on a circle a disk, or the
     /// ring.
@@ -463,6 +524,13 @@ impl PileCap {
             PileLayout::Pair => rect(s / 2.0 + e, e),
             PileLayout::Square => rect(s / 2.0 + e, s / 2.0 + e),
             PileLayout::Line { count } => rect(f64::from(count.clamp(1, MAX_PILES) - 1) * s / 2.0 + e, e),
+            PileLayout::Quincunx => rect(s / 2f64.sqrt() + e, s / 2f64.sqrt() + e),
+            PileLayout::Pentagon { .. } => CapOutline::Polygon(around(5, s, e)),
+            PileLayout::Hexagon { .. } => CapOutline::Polygon(around(6, s, e)),
+            PileLayout::Grid { columns, rows } => {
+                let (n, m) = grid_size(columns, rows);
+                rect(f64::from(n - 1) * s / 2.0 + e, f64::from(m - 1) * s / 2.0 + e)
+            }
             PileLayout::Triangle => {
                 // Half-planes every 60°: the cuts across the corners (along the
                 // piles' directions, R + e out) and the sides (r + e out).
@@ -505,6 +573,9 @@ impl PileCap {
             PileLayout::Line { count } if !(2..=MAX_PILES).contains(&count) => {
                 return Some(format!("a line holds 2 to {MAX_PILES} piles"));
             }
+            PileLayout::Grid { columns, rows } if (columns, rows) != grid_size(columns, rows) => {
+                return Some(format!("a grid holds 2 to 8 lines of 2 to 8 piles, at most {MAX_PILES}"));
+            }
             PileLayout::Circle { count, radius, ring_width } => {
                 if !(3..=MAX_PILES).contains(&count) {
                     return Some(format!("a circle holds 3 to {MAX_PILES} piles"));
@@ -526,7 +597,12 @@ impl PileCap {
             }
             _ => {}
         }
-        let spaced = matches!(self.layout, PileLayout::Single | PileLayout::Circle { .. }) || self.spacing >= pile_size;
+        // The middle of a pentagon is nearer to its corners than they are to one another.
+        let nearest = match self.layout {
+            PileLayout::Pentagon { center: true } => self.spacing * ring_radius(5),
+            _ => self.spacing,
+        };
+        let spaced = matches!(self.layout, PileLayout::Single | PileLayout::Circle { .. }) || nearest >= pile_size;
         if !spaced {
             return Some("the spacing is less than the piles' size".into());
         }
@@ -558,6 +634,13 @@ impl PileCap {
                 let c = (*count).clamp(2, MAX_PILES);
                 if c != *count {
                     *count = c;
+                    repairs += 1;
+                }
+            }
+            PileLayout::Grid { columns, rows } => {
+                let fixed = grid_size(*columns, *rows);
+                if fixed != (*columns, *rows) {
+                    (*columns, *rows) = fixed;
                     repairs += 1;
                 }
             }

@@ -32,6 +32,7 @@ fn element_is_valid(e: &Element) -> bool {
                 && f.boundary.len() >= 3
                 && finite_points(&f.boundary)
                 && f.slope.is_none_or(crate::Floor::slope_is_valid)
+                && f.span_deg.is_none_or(f64::is_finite)
         }
         ElementKind::Ceiling(c) => c.height_offset.is_finite() && c.boundary.len() >= 3 && finite_points(&c.boundary),
         ElementKind::Roof(r) => {
@@ -191,10 +192,18 @@ impl Project {
                     }
                 }
                 // Floors and roofs take no layer extents.
-                TypeData::Floor { layers } => {
+                TypeData::Floor { layers, system } => {
                     for layer in layers.iter_mut() {
                         repairs += usize::from(fix_positive(&mut layer.thickness, 0.01));
                         repairs += crate::layer_extent::clear(layer);
+                    }
+                    // Without a layer as deep as it, it is no slab of that type.
+                    let holds = |s: &crate::SlabSystem| {
+                        s.problem().is_none() && crate::slab::structure_layer(layers, s).is_some()
+                    };
+                    if system.as_ref().is_some_and(|s| !holds(s)) {
+                        *system = None;
+                        repairs += 1;
                     }
                 }
                 TypeData::Roof { layers, framing, .. } => {
@@ -799,7 +808,13 @@ impl Project {
         for e in self.elements.values_mut() {
             let bulge = match &mut e.kind {
                 ElementKind::Wall(w) => &mut w.bulge,
-                ElementKind::Beam(b) => &mut b.bulge,
+                ElementKind::Beam(b) => {
+                    if b.depths.is_some_and(|d| !d.fits(f64::INFINITY)) {
+                        b.depths = None;
+                        repairs += 1;
+                    }
+                    &mut b.bulge
+                }
                 ElementKind::Foundation(crate::Foundation {
                     shape: crate::FoundationShape::Strip { bulge, .. },
                     ..

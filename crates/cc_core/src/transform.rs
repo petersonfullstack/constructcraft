@@ -115,6 +115,9 @@ impl Element {
                 if let Some(slope) = &mut f.slope {
                     *slope = t.apply(*slope) - t.apply(DVec2::ZERO);
                 }
+                if let Some(span) = &mut f.span_deg {
+                    *span = t.apply_angle_deg(*span);
+                }
             }
             ElementKind::Ceiling(c) => c.boundary.iter_mut().for_each(p),
             ElementKind::Roof(r) => {
@@ -154,6 +157,9 @@ impl Element {
                 match &mut f.shape {
                     crate::FoundationShape::Pad { rotation_deg, .. } => {
                         *rotation_deg = t.apply_angle_deg(*rotation_deg);
+                        if t.mirror {
+                            f.flat.y = -f.flat.y;
+                        }
                     }
                     // A mirror turns an arc strip the other way.
                     crate::FoundationShape::Strip { bulge, .. } if t.mirror => *bulge = -*bulge,

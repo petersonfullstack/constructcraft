@@ -1400,6 +1400,26 @@ impl<'a> Importer<'a> {
                         let side = piles.iter().map(|(_, q)| (*q - center).dot(u).abs() * 2.0).fold(0.0, f64::max);
                         candidates.push(cap(PileLayout::Square, side, (along - side) / 2.0));
                     }
+                    if n == 5 && square {
+                        // From the middle pile to those at the corners.
+                        let spacing = piles.iter().map(|(_, q)| q.distance(center)).fold(0.0, f64::max);
+                        candidates.push(cap(PileLayout::Quincunx, spacing, along / 2.0 - spacing / 2f64.sqrt()));
+                    }
+                    // Lines of piles both ways: as many as they are, the step from the two sides.
+                    for rows in (2..=8).filter(|r| n % r == 0 && (*r..=8).contains(&(n / r))) {
+                        let columns = n / rows;
+                        if columns == rows && n == 4 {
+                            continue;
+                        }
+                        let spacing = if columns == rows {
+                            piles.iter().map(|(_, q)| (*q - center).dot(u).abs()).fold(0.0, f64::max) * 2.0
+                                / f64::from(columns - 1)
+                        } else {
+                            (along - across) / f64::from(columns - rows)
+                        };
+                        let edge = (across - f64::from(rows - 1) * spacing) / 2.0;
+                        candidates.push(cap(PileLayout::Grid { columns, rows }, spacing, edge));
+                    }
                     if n >= 3 {
                         let spacing = (along - across) / f64::from(n - 1);
                         candidates.push(cap(PileLayout::Line { count: n }, spacing, across / 2.0));
@@ -1534,6 +1554,7 @@ impl<'a> Importer<'a> {
                 (Some("DRIVEN"), _) => PileKind::PrecastDriven,
                 (Some("USERDEFINED"), _) if object_type.contains("AUGER") => PileKind::ContinuousFlightAuger,
                 (Some("USERDEFINED"), _) if object_type.contains("MICRO") => PileKind::Micro,
+                (Some("USERDEFINED"), _) if object_type.contains("CAISSON") => PileKind::Caisson,
                 // The predefined type of older files says how the pile carries its load
                 // (friction, cohesion, support): the construction type says how it is made.
                 (_, Some("CAST_IN_PLACE")) => PileKind::Bored,
@@ -3279,8 +3300,8 @@ impl<'a> Importer<'a> {
             name,
             format!("{:.0} cm", thickness * 100.0),
             uid,
-            |d| matches!(d, TypeData::Floor { layers } if (layers.iter().map(|l| l.thickness).sum::<f64>() - thickness).abs() < TYPE_TOL),
-            || TypeData::Floor { layers },
+            |d| matches!(d, TypeData::Floor { layers, system: None } if (layers.iter().map(|l| l.thickness).sum::<f64>() - thickness).abs() < TYPE_TOL),
+            || TypeData::Floor { layers, system: None },
         );
         let mut floor = Floor::new(boundary, z1 - elevation);
         floor.openings = openings;

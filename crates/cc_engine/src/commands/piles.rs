@@ -8,7 +8,7 @@ use crate::refs::{self, Point, Ref, finite, point};
 use crate::registry::{Command, CommandKind};
 use crate::session::Session;
 use crate::t;
-use cc_core::pile::{Pile, PileCap, PileKind, PileLayout, PileSection};
+use cc_core::pile::{Pile, PileBell, PileCap, PileKind, PileLayout, PileSection};
 use cc_core::{
     Beam, Category, EditCtx, ElementId, ElementKind, ElementType, ElementTypeId, Foundation, FoundationKind,
     FoundationShape, LevelId, Project, TypeData,
@@ -81,7 +81,7 @@ fn kind_arg(code: Option<&str>) -> Result<PileKind> {
     match code {
         None => Ok(PileKind::default()),
         Some(c) => PileKind::from_code(c).ok_or_else(|| {
-            EngineError::invalid(format!("unknown pile kind '{c}' (bored, cfa, micro, precast, steel, other)"))
+            EngineError::invalid(format!("unknown pile kind '{c}' (bored, cfa, micro, precast, steel, caisson, other)"))
         }),
     }
 }
@@ -136,9 +136,19 @@ pub struct PileTypeCreate {
     #[serde(default)]
     pub side: Option<f64>,
     /// How the piles are made: `bored` (default), `cfa` (continuous flight auger), `micro`
-    /// (micropiles and root piles), `precast` (precast concrete, driven), `steel` (driven), `other`.
+    /// (micropiles and root piles), `precast` (precast concrete, driven), `steel` (driven), `caisson` (a
+    /// shaft a person goes down), `other`.
     #[serde(default)]
     pub kind: Option<String>,
+    /// Diameter of the widened base of a round one, meters (default: none).
+    #[serde(default)]
+    pub bell: Option<f64>,
+    /// Height of its straight foot, meters (default 0.2).
+    #[serde(default)]
+    pub bell_foot: Option<f64>,
+    /// Height of the whole base, meters (default: as its sides lean 60 degrees).
+    #[serde(default)]
+    pub bell_height: Option<f64>,
     /// Material name (default: the first foundation type's, the template's concrete).
     #[serde(default)]
     pub material: Option<String>,
@@ -155,10 +165,23 @@ impl Command for PileTypeCreate {
             Some(m) => refs::material(p, &Ref::Name(m))?,
             None => concrete(p),
         };
+        let bell = self.bell.map(|diameter| {
+            let foot = self.bell_foot.unwrap_or(0.2);
+            let lean = (diameter - section.size()) / 2.0 * 60f64.to_radians().tan();
+            PileBell { diameter, foot, height: self.bell_height.unwrap_or(foot + lean) }
+        });
+        if let Some(b) = &bell
+            && !(matches!(section, PileSection::Round { .. }) && b.fits(section.size()))
+        {
+            return Err(EngineError::invalid("the base must be wider than a round shaft, and higher than its foot"));
+        }
         let name = self.name.filter(|n| !n.trim().is_empty());
         let id = edit(s, t!("tx-create-pile-type"), |e| {
             let id = ElementTypeId(e.alloc_id());
             let mut ty = new_pile_type(id, section, kind, material);
+            if let TypeData::Pile { bell: own, .. } = &mut ty.data {
+                *own = bell;
+            }
             if let Some(name) = name {
                 ty.name = name;
             }
@@ -241,12 +264,27 @@ impl Command for PileCreate {
 }
 
 /// A pile layout from its name and sizes.
-fn layout_arg(name: &str, count: Option<u32>, radius: Option<f64>, ring_width: Option<f64>) -> Result<PileLayout> {
+fn layout_arg(
+    name: &str,
+    count: Option<u32>,
+    rows: Option<u32>,
+    radius: Option<f64>,
+    ring_width: Option<f64>,
+) -> Result<PileLayout> {
     let layout = match name.trim().to_ascii_lowercase().as_str() {
         "single" | "1" => PileLayout::Single,
         "pair" | "2" => PileLayout::Pair,
         "triangle" | "3" => PileLayout::Triangle,
         "square" | "4" => PileLayout::Square,
+        "quincunx" | "5" => PileLayout::Quincunx,
+        "pentagon" => PileLayout::Pentagon { center: false },
+        "pentagon_center" => PileLayout::Pentagon { center: true },
+        "hexagon" => PileLayout::Hexagon { center: false },
+        "hexagon_center" | "7" => PileLayout::Hexagon { center: true },
+        "grid" | "6" => {
+            let columns = count.unwrap_or(3);
+            PileLayout::Grid { columns, rows: rows.unwrap_or(2) }
+        }
         "line" => PileLayout::Line { count: count.ok_or_else(|| EngineError::invalid("a line needs a count"))? },
         "circle" => PileLayout::Circle {
             count: count.ok_or_else(|| EngineError::invalid("a circle needs a count"))?,
@@ -255,7 +293,8 @@ fn layout_arg(name: &str, count: Option<u32>, radius: Option<f64>, ring_width: O
         },
         other => {
             return Err(EngineError::invalid(format!(
-                "unknown layout '{other}' (single, pair, triangle, square, line, circle)"
+                "unknown layout '{other}' (single, pair, triangle, square, quincunx, pentagon, pentagon_center, hexagon, \
+                 hexagon_center, grid, line, circle)"
             )));
         }
     };
@@ -309,11 +348,12 @@ fn check_cap(cap: &PileCap, thickness: f64, pile_size: f64) -> Result<()> {
 }
 
 /// Create a pile cap type: the layout of its piles (`single`, `pair`,
-/// `triangle`, `square`, `line` of `count`, `circle` of `count` on a
-/// `radius`, a ring cap with `ring_width`), their spacing and edge distance,
+/// `triangle`, `square`, `quincunx` (five, one in the middle), `pentagon`,
+/// `hexagon` (both also `_center`, with one more in the middle), `grid` of
+/// `count` by `rows`, `line` of `count`, `circle` of `count` on a `radius`, a ring cap with `ring_width`), their spacing and edge distance,
 /// the cap's thickness, and the type, length and embedment of its piles. The
 /// cap's outline follows: a rectangle around one, two, four and a line of
-/// piles; for three, a triangle with its corners cut square; on a circle, a
+/// piles, the pentagon or hexagon round theirs; for three, a triangle with its corners cut square; on a circle, a
 /// round cap or a ring. A project without a pile type gets one.
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
@@ -321,12 +361,17 @@ pub struct PileCapTypeCreate {
     /// Type name (default: from the number of piles, e.g. `Bloco 3 estacas`).
     #[serde(default)]
     pub name: Option<String>,
-    /// `single`, `pair` (default), `triangle`, `square`, `line` or `circle`.
+    /// `single`, `pair` (default), `triangle`, `square`, `quincunx`, `pentagon`, `pentagon_center`, `hexagon`,
+    /// `hexagon_center`, `grid`, `line` or `circle`.
     #[serde(default)]
     pub layout: Option<String>,
-    /// Number of piles of a `line` (2 to 64) or a `circle` (3 to 64).
+    /// Number of piles of a `line` (2 to 64) or a `circle` (3 to 64); of a `grid`, in each of its lines (2 to 8,
+    /// default 3).
     #[serde(default)]
     pub count: Option<u32>,
+    /// The lines of a `grid` of piles (2 to 8, default 2).
+    #[serde(default)]
+    pub rows: Option<u32>,
     /// Radius of a `circle` of piles (their axes), meters.
     #[serde(default)]
     pub radius: Option<f64>,
@@ -363,7 +408,8 @@ impl Command for PileCapTypeCreate {
         let p = s.project();
         let piles = pile_type(p, self.pile_type.as_ref())?;
         let size = piles.and_then(|t| section_of(p, t)).unwrap_or_default().size();
-        let layout = layout_arg(self.layout.as_deref().unwrap_or("pair"), self.count, self.radius, self.ring_width)?;
+        let layout =
+            layout_arg(self.layout.as_deref().unwrap_or("pair"), self.count, self.rows, self.radius, self.ring_width)?;
         let cap = PileCap {
             layout,
             spacing: self.spacing.unwrap_or(3.0 * size),
@@ -394,7 +440,7 @@ impl Command for PileCapTypeCreate {
 
 /// The pile cap type named by `r` (which must be one), else the first pile
 /// cap type; `None` when there is none (the caller makes one).
-fn cap_type(p: &Project, r: Option<&Ref>) -> Result<Option<ElementTypeId>> {
+pub(super) fn cap_type(p: &Project, r: Option<&Ref>) -> Result<Option<ElementTypeId>> {
     let is_cap = |id: ElementTypeId| p.element_type(id).is_some_and(|t| cc_core::pile::cap_of_type(&t.data).is_some());
     match r {
         Some(r) => {
@@ -517,7 +563,7 @@ impl Command for PileCapsUnderColumns {
     const NAME: &'static str = "pile_caps_under_columns";
     const KIND: CommandKind = CommandKind::Edit;
     fn run(self, s: &mut Session) -> Result<Value> {
-        let p = s.project();
+        let (p, geom) = s.project_and_geometry();
         let ty = cap_type(p, self.type_ref.as_ref())?;
         let ids: Vec<ElementId> = if self.columns.is_empty() {
             let level = refs::level_or_first(p, self.level.as_ref())?;
@@ -556,20 +602,14 @@ impl Command for PileCapsUnderColumns {
                 return Err(EngineError::invalid(format!("unknown rotation '{m}' (column, radial or an angle)")));
             }
         };
-        // Pads and pile caps already under a point of a level.
-        let taken = |level: LevelId, at: DVec2| {
-            p.elements.values().any(|e| {
-                e.level == level
-                    && matches!(&e.kind, ElementKind::Foundation(Foundation { shape: FoundationShape::Pad { position, .. }, .. })
-                        if position.distance(at) < SAME)
-            })
-        };
         let (mut todo, mut skipped): (Vec<(LevelId, ElementKind)>, usize) = (Vec::new(), 0);
         for (level, c) in columns {
             let planned = todo.iter().any(|(l, k)| {
                 *l == level && matches!(k, ElementKind::Foundation(f) if f.shape.points().first().is_some_and(|q| q.distance(c.position) < SAME))
             });
-            if planned || taken(level, c.position) {
+            // Something already carries it.
+            let there = super::foundation::carrier(geom, super::foundation::stand(p, level, &c));
+            if planned || there.is_some() {
                 skipped += 1;
                 continue;
             }

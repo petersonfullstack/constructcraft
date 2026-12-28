@@ -50,6 +50,7 @@ mod events;
 mod extension;
 mod fill_patterns;
 mod finishes;
+mod formwork;
 mod french_doors;
 mod global_params;
 mod gltf;

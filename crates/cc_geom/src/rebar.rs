@@ -1705,6 +1705,7 @@ mod tests {
             join_start: true,
             join_end: true,
             bulge,
+            underside: None,
         };
         crate::beam::resolve_beams(&[input], columns).remove(0)
     }

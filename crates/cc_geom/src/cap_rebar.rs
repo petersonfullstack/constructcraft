@@ -259,7 +259,7 @@ pub(crate) fn cap_bars(c: &CapInput, r: &Rebar, d: f64) -> Vec<Bar> {
         out
     };
     match r.layout {
-        RebarLayout::CapBottom { count, spacing, diagonals, bend } => {
+        RebarLayout::CapBottom { count, spacing, diagonals, bend, mesh: between } => {
             let Some(region) = main() else { return Vec::new() };
             // Up the side faces, at most to the top less the cover.
             let leg = |z: f64| bend.min(ceiling - z).max(0.0);
@@ -275,6 +275,31 @@ pub(crate) fn cap_bars(c: &CapInput, r: &Rebar, d: f64) -> Vec<Bar> {
                     }
                     out
                 }
+                // As over four, the fifth pile under the diagonals.
+                (PileLayout::Quincunx, 5) => {
+                    let mut out = vec![(0, 1, 0), (3, 2, 0), (1, 2, 1), (0, 3, 1)];
+                    if diagonals {
+                        out.extend([(0, 2, 2), (1, 3, 3)]);
+                    }
+                    out
+                }
+                // Round the corners: two bands meet over each, one on the other.
+                (PileLayout::Pentagon { .. }, 5 | 6) => {
+                    vec![(0, 1, 0), (1, 2, 1), (2, 3, 0), (3, 4, 1), (4, 0, 2)]
+                }
+                (PileLayout::Hexagon { .. }, 6 | 7) => {
+                    let mut out: Vec<_> = (0..6).map(|i| (i, (i + 1) % 6, i % 2)).collect();
+                    if diagonals {
+                        out.extend([(0, 3, 2), (1, 4, 3), (2, 5, 4)]);
+                    }
+                    out
+                }
+                // Along each line of piles, both ways.
+                (PileLayout::Grid { columns, rows }, n) if n == (columns * rows) as usize => {
+                    let (c, r) = (columns as usize, rows as usize);
+                    let along = (0..r).map(|k| (k * c, k * c + c - 1, 0));
+                    along.chain((0..c).map(|i| (i, (r - 1) * c + i, 1))).collect()
+                }
                 _ => Vec::new(),
             };
             let lines = if !bands.is_empty() {
@@ -282,7 +307,7 @@ pub(crate) fn cap_bars(c: &CapInput, r: &Rebar, d: f64) -> Vec<Bar> {
                 let half = (c.pile_size / 2.0 - d / 2.0).max(0.0);
                 let offsets = spread(count, half);
                 let mut out = Vec::new();
-                for (i, j, layer) in bands {
+                for &(i, j, layer) in &bands {
                     let (Some(a), Some(b)) = (pile(i), pile(j)) else { continue };
                     let dir = (b - a).normalize_or_zero();
                     if dir == DVec2::ZERO {
@@ -290,6 +315,10 @@ pub(crate) fn cap_bars(c: &CapInput, r: &Rebar, d: f64) -> Vec<Bar> {
                     }
                     let z = bottom(layer);
                     out.extend(lines(&region, a, dir, &offsets, z, leg(z)));
+                }
+                if between > 0.0 {
+                    let over = bands.iter().map(|b| b.2 + 1).max().unwrap_or(0);
+                    out.extend(mesh(&region, between, &|layer| bottom(over + layer), &leg));
                 }
                 out
             } else if c.beam_like() {

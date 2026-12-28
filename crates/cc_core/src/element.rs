@@ -775,6 +775,10 @@ pub struct Floor {
     /// `height_offset` (none: level).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slope: Option<DVec2>,
+    /// Which way the joists, panels or ribs of a slab that is not solid run
+    /// in plan, degrees (none: across the shorter side).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span_deg: Option<f64>,
 }
 
 impl Floor {
@@ -809,6 +813,34 @@ impl Floor {
             sketch: None,
             structural: false,
             slope: None,
+            span_deg: None,
+        }
+    }
+
+    /// Which way its joists run: as set, else across the shorter side of the
+    /// smallest rectangle round it.
+    pub fn span(&self) -> DVec2 {
+        if let Some(d) = self.span_deg {
+            return DVec2::from_angle(d.to_radians());
+        }
+        let sides = self.boundary.iter().zip(self.boundary.iter().cycle().skip(1));
+        let size = |u: DVec2| {
+            let width = |n: DVec2| {
+                let all = self.boundary.iter().map(|p| p.dot(n));
+                let (lo, hi) = all.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+                hi - lo
+            };
+            (width(u), width(u.perp()))
+        };
+        let boxes = sides.filter_map(|(a, b)| (*b - *a).try_normalize()).map(|u| (u, size(u)));
+        let best = boxes.min_by(|a, b| (a.1.0 * a.1.1).total_cmp(&(b.1.0 * b.1.1)));
+        match best {
+            Some((u, (along, across))) => {
+                let u = if along <= across + 1e-6 { u } else { u.perp() };
+                // One of the two ways along a line, always the same.
+                if u.x < -1e-9 || (u.x.abs() <= 1e-9 && u.y < 0.0) { -u } else { u }
+            }
+            None => DVec2::X,
         }
     }
 
@@ -1390,6 +1422,62 @@ pub struct Beam {
     /// straight beam. An arc beam is level: it has no `end_offset`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub bulge: f64,
+    /// A beam deeper or shallower at its ends than its type (a rectangular
+    /// one, straight): its top is as it was, its underside changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depths: Option<BeamDepths>,
+}
+
+/// How deep a beam is at its ends, meters, and over what length it goes from
+/// there to its type's depth. With both lengths 0 its underside is one line
+/// from an end to the other.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct BeamDepths {
+    pub start: f64,
+    pub end: f64,
+    #[serde(default)]
+    pub start_run: f64,
+    #[serde(default)]
+    pub end_run: f64,
+}
+
+impl BeamDepths {
+    /// Whether the values make a beam `length` long.
+    pub fn fits(&self, length: f64) -> bool {
+        let deep = |v: f64| v.is_finite() && (0.05..=10.0).contains(&v);
+        let run = |v: f64| v.is_finite() && v >= 0.0;
+        deep(self.start)
+            && deep(self.end)
+            && run(self.start_run)
+            && run(self.end_run)
+            && self.start_run + self.end_run <= length + 1e-9
+    }
+
+    /// The same on a beam `length` long: haunches longer than it are cut down alike.
+    pub fn within(&self, length: f64) -> BeamDepths {
+        let runs = self.start_run + self.end_run;
+        let k = if runs > length && runs > 0.0 { length / runs } else { 1.0 };
+        BeamDepths { start_run: self.start_run * k, end_run: self.end_run * k, ..*self }
+    }
+
+    /// The points where its underside bends, `(from the start, depth)`, of a
+    /// beam `length` long whose type is `depth` deep.
+    pub fn line(&self, length: f64, depth: f64) -> Vec<(f64, f64)> {
+        if self.start_run <= 0.0 && self.end_run <= 0.0 {
+            return vec![(0.0, self.start), (length, self.end)];
+        }
+        let mut out = Vec::new();
+        if self.start_run > 0.0 {
+            out.push((0.0, self.start));
+        }
+        out.push((self.start_run, depth));
+        out.push((length - self.end_run, depth));
+        if self.end_run > 0.0 {
+            out.push((length, self.end));
+        }
+        out.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-9);
+        out
+    }
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -1427,6 +1515,7 @@ impl Beam {
             join_start: true,
             join_end: true,
             bulge: 0.0,
+            depths: None,
         }
     }
 
@@ -1498,12 +1587,21 @@ pub struct Foundation {
     /// dropped when the boundary is edited without them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sketch: Option<crate::sketch::Sketch>,
+    /// Tapered pads only: how far the flat at the top is from the pad's
+    /// middle, along its width and its length (an eccentric footing's
+    /// column is not over its middle).
+    #[serde(default, skip_serializing_if = "is_middle")]
+    pub flat: DVec2,
+}
+
+fn is_middle(v: &DVec2) -> bool {
+    *v == DVec2::ZERO
 }
 
 impl Foundation {
     /// A foundation of `shape`, its top `top_offset` above its level.
     pub fn new(shape: FoundationShape, top_offset: f64) -> Self {
-        Self { shape, top_offset, sketch: None }
+        Self { shape, top_offset, sketch: None, flat: DVec2::ZERO }
     }
 
     /// Plan area of a slab, exact along the arcs and circles of its sketch
@@ -1808,6 +1906,9 @@ pub enum RebarLayout {
         diagonals: bool,
         #[serde(default)]
         bend: f64,
+        /// Between and over the bands, a mesh this far apart both ways (0: none).
+        #[serde(default, skip_serializing_if = "is_zero")]
+        mesh: f64,
     },
     /// The top mesh of a pile cap: bars `spacing` apart both ways under its
     /// top, their ends turned down the side faces by `bend` (0: straight).
@@ -2064,8 +2165,9 @@ impl RebarLayout {
                     && (1..=wall_bars::MAX_EVERY).contains(every_vertical)
                     && hooks.iter().all(|a| wall_bars::HOOK_ANGLES.contains(a))
             }
-            RebarLayout::CapBottom { count, spacing, bend, .. } => {
-                (1..=pile_bars::MAX_BAND).contains(count) && spaced(*spacing) && bend_ok(*bend)
+            RebarLayout::CapBottom { count, spacing, bend, mesh, .. } => {
+                let bands = (1..=pile_bars::MAX_BAND).contains(count) && spaced(*spacing) && bend_ok(*bend);
+                bands && (*mesh == 0.0 || spaced(*mesh))
             }
             RebarLayout::CapTop { spacing, bend } => spaced(*spacing) && bend_ok(*bend),
             RebarLayout::CapSides { spacing, hooks } => spaced(*spacing) && hooks.is_none_or(|h| h.is_valid()),

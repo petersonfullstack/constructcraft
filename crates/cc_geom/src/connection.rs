@@ -128,7 +128,7 @@ impl Rod {
     }
 
     /// The faces of a hexagonal bar as wide across its flats (a head or a nut).
-    fn hexagon(&self) -> Vec<Vec<DVec3>> {
+    pub fn hexagon(&self) -> Vec<Vec<DVec3>> {
         let Some(axis) = (self.b - self.a).try_normalize() else { return Vec::new() };
         let (x, y) = axis.any_orthonormal_pair();
         let r = self.diameter / 3f64.sqrt();
@@ -240,8 +240,8 @@ impl Plate {
         Plate { part, blocks: Vec::new(), prisms: vec![prism], holes, shared: false }
     }
 
-    /// The faces its holes go through, as outlines in the plate's plane with
-    /// the holes in them, and its thickness.
+    /// Its flat pieces (an angle has two), as outlines in their plane with the
+    /// holes in them, and their thickness.
     pub fn drilled(&self) -> Vec<(Vec<DVec2>, Vec<DVec2>, f64)> {
         let mut out = Vec::new();
         let mut face = |origin: DVec3, x: DVec3, y: DVec3, ring: Vec<DVec2>, t: f64| {
@@ -254,9 +254,7 @@ impl Plate {
                 .map(|h| flat(h.at))
                 .filter(|q| crate::polygon::contains(&ring, *q))
                 .collect();
-            if !holes.is_empty() {
-                out.push((ring, holes, t));
-            }
+            out.push((ring, holes, t));
         };
         for b in &self.blocks {
             let (w, l) = (b.size.x / 2.0, b.size.y / 2.0);

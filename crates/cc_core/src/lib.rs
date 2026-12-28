@@ -90,11 +90,13 @@ pub mod shaft;
 pub mod site;
 pub mod sketch;
 pub mod sketch_edit;
+pub mod slab;
 pub mod spline;
 pub mod stair;
 pub mod steel_building;
 pub mod structural_material;
 pub mod structural_profile;
+pub mod structure_drawing;
 pub mod sun;
 pub mod sweep;
 pub mod tag;
@@ -136,11 +138,11 @@ pub use detail_component::DetailComponent;
 pub use dim_refs::{DimRef, Projection, RefAnchor, RefHeight, RefTarget};
 pub use document::{Document, EditCtx, ElementChanges, HistoryMark, Transaction};
 pub use element::{
-    AnchorHook, Anchorage, BarEnd, BarFace, BaseSupport, Beam, BeamLateral, BeamVertical, Ceiling, Column, Component,
-    Dimension, DimensionKind, Element, ElementKind, FaceBars, Floor, Foundation, FoundationShape, Grid, Hosted, Leader,
-    LeaderSymbol, LocationLine, Railing, Ramp, Rebar, RebarLayout, Roof, RoofShape, Room, RoomSeparator, ShapedRebar,
-    SpacingZone, Splice, Stagger, Stair, StirrupHooks, TextNote, Wall, WallSide, WallTop, pile_bars, slab_bars,
-    wall_bars,
+    AnchorHook, Anchorage, BarEnd, BarFace, BaseSupport, Beam, BeamDepths, BeamLateral, BeamVertical, Ceiling, Column,
+    Component, Dimension, DimensionKind, Element, ElementKind, FaceBars, Floor, Foundation, FoundationShape, Grid,
+    Hosted, Leader, LeaderSymbol, LocationLine, Railing, Ramp, Rebar, RebarLayout, Roof, RoofShape, Room,
+    RoomSeparator, ShapedRebar, SpacingZone, Splice, Stagger, Stair, StirrupHooks, TextNote, Wall, WallSide, WallTop,
+    pile_bars, slab_bars, wall_bars,
 };
 pub use fill_pattern::{FillPattern, FillPatternKind, PatternLine};
 pub use graphics::{
@@ -180,12 +182,14 @@ pub use schedule::{
     SortLevel,
 };
 pub use section_props::SectionProperties;
+pub use slab::{SlabFiller, SlabKind, SlabSystem};
 pub use stair::{
     LandingBeams, LandingPosts, PostAt, StairBuild, StairCheck, StairConstruction, StairIssue, StairLayout,
     StairRailing, StairRules, StairShape, StairSide, Stringers, TreadRule, Turn, stair_steps,
 };
 pub use structural_material::StructuralMaterial;
 pub use structural_profile::{ProfileDef, ProfileMaterial, ProfileShape, SectionOutline};
+pub use structure_drawing::StructureDrawing;
 pub use sun::{SunDate, SunInterval, SunMode, SunPreset, SunSettings, SunSite, SunState};
 pub use transform::PlanTransform;
 pub use types::{

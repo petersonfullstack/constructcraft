@@ -477,6 +477,10 @@ pub struct FloorCreate {
     /// A structural slab, one that takes reinforcement (default false).
     #[serde(default)]
     pub structural: Option<bool>,
+    /// Which way the joists, panels or ribs of a slab that is not solid run, degrees (default: across its
+    /// shorter side).
+    #[serde(default)]
+    pub span: Option<f64>,
 }
 
 impl Command for FloorCreate {
@@ -494,6 +498,7 @@ impl Command for FloorCreate {
         };
         floor.sketch = drawn;
         floor.structural = self.structural.unwrap_or(false);
+        floor.span_deg = self.span.map(|a| finite(a, "span")).transpose()?;
         check_openings(&floor.boundary, &floor.openings)?;
         create(
             s,

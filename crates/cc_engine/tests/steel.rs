@@ -476,3 +476,30 @@ fn existing_steel_is_weighed_apart() {
     assert_eq!(now["existing"], one, "{now}");
     assert_eq!(now["members"].as_array().unwrap().len(), all["members"].as_array().unwrap().len() - 1);
 }
+
+/// A detail in color: the plates in dark graphite, each with its number, its
+/// line in the list and its own drawing.
+#[test]
+fn a_detail_shows_each_plate_in_graphite_with_its_number() {
+    let mut s = Session::default();
+    let (_, beam) = portal(&mut s);
+    let params = json!({"rows": 3, "bolt_diameter": 0.019, "hole": 0.021, "spacing": 0.075, "edge": 0.04,
+        "first": 0.075, "standoff": 0.075, "clearance": 0.01, "thickness": 0.0063, "weld": 0.005, "gauge": 0.091,
+        "penetration": true, "flange_thickness": 0.016, "flange_rows": 3, "flange_first": 0.05});
+    let args = json!({"kind": "flange_plates", "members": [beam], "end": "start", "params": params});
+    let made = run(&mut s, "connections_create", args);
+    let c = *ids(&made["created"]).first().unwrap_or_else(|| panic!("{made}"));
+    let v = id_of(&run(&mut s, "view_create", json!({"kind": "joint_detail", "connection": c})));
+    let says = texts(&mut s, v);
+    // Two flange plates alike and the one of the web: two numbers, in a view and in the list.
+    for n in ["1", "2"] {
+        assert!(says.iter().filter(|t| *t == n).count() >= 1, "{n}: {says:?}");
+        assert!(says.iter().any(|t| t.starts_with(&format!("{n} – "))), "{n}: {says:?}");
+    }
+    assert!(says.iter().any(|t| t.contains("(2x)")) && !says.iter().any(|t| t.starts_with("3 – ")), "{says:?}");
+    // Its sides and what is from hole to hole: 240 with 50, 75, 75 and 40.
+    assert!(["240", "50", "75", "40"].iter().all(|n| says.iter().any(|t| t == n)), "{says:?}");
+    let d = s.drawing(cc_core::ViewId(v)).unwrap();
+    let graphite = d.prims.iter().any(|p| matches!(p, cc_views::Prim::Fill { color: [83, 94, 106, 255], .. }));
+    assert!(graphite, "the legend's plate");
+}

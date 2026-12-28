@@ -10,7 +10,8 @@ use crate::refs::{self, Point, Ref, finite, point};
 use crate::registry::{Command, CommandKind};
 use crate::session::Session;
 use crate::t;
-use cc_core::connection::{ConnectionKind, SteelDrawing};
+use cc_core::StructureDrawing;
+use cc_core::connection::ConnectionKind;
 use cc_core::{
     Beam, Category, Column, ElementId, ElementKind, ElementType, ElementTypeId, Floor, Layer, LayerFunction, LevelId,
     MaterialClass, Project, Railing, RailingTubes, StairBuild, StairConstruction, StairRules, Stringers, TreadRule,
@@ -32,9 +33,9 @@ fn detail_name(mark: &str) -> String {
 }
 
 /// The detail of a connection: its name and what it draws.
-pub(crate) fn joint_detail(p: &Project, geom: &ModelGeometry, id: ElementId) -> (String, SteelDrawing) {
+pub(crate) fn joint_detail(p: &Project, geom: &ModelGeometry, id: ElementId) -> (String, StructureDrawing) {
     let mark = steel::marks(p, geom, &label).get(&id).cloned().unwrap_or_default();
-    (detail_name(&mark), SteelDrawing::Joint { connection: id, mark })
+    (detail_name(&mark), StructureDrawing::Joint { connection: id, mark })
 }
 
 /// What the steel structure is made of: `members` (each steel column and
@@ -181,18 +182,18 @@ impl Command for SteelDrawingsCreate {
         let depth = s.doc.undo_depth();
         let (p, geom) = s.project_and_geometry();
         let marks = steel::marks(p, geom, &label);
-        let drawn: Vec<(ViewId, SteelDrawing)> = p
+        let drawn: Vec<(ViewId, StructureDrawing)> = p
             .views
             .values()
             .filter_map(|v| match &v.kind {
-                ViewKind::Drafting { steel: Some(steel) } => Some((v.id, steel.clone())),
+                ViewKind::Drafting { structure: Some(steel) } => Some((v.id, steel.clone())),
                 _ => None,
             })
             .collect();
-        let has = |what: &SteelDrawing| drawn.iter().any(|(_, d)| d == what);
-        let mut new: Vec<(String, u32, SteelDrawing)> = Vec::new();
+        let has = |what: &StructureDrawing| drawn.iter().any(|(_, d)| d == what);
+        let mut new: Vec<(String, u32, StructureDrawing)> = Vec::new();
         // Details whose mark no connection has any more, given to others.
-        let mut again: Vec<(ViewId, String, SteelDrawing)> = Vec::new();
+        let mut again: Vec<(ViewId, String, StructureDrawing)> = Vec::new();
         if wants("bases") {
             let mut levels: Vec<LevelId> = geom
                 .connections
@@ -203,7 +204,7 @@ impl Command for SteelDrawingsCreate {
             levels.sort_unstable();
             levels.dedup();
             for level in levels {
-                let what = SteelDrawing::Bases { level };
+                let what = StructureDrawing::Bases { level };
                 if !has(&what) {
                     new.push((t!("default-bases-name", "level" => p.level_name(level)), PLAN_SCALES[0], what));
                 }
@@ -216,7 +217,7 @@ impl Command for SteelDrawingsCreate {
             let mut done: Vec<String> = Vec::new();
             let mut free: Vec<ViewId> = Vec::new();
             for (view, d) in &drawn {
-                let SteelDrawing::Joint { connection, mark } = d else { continue };
+                let StructureDrawing::Joint { connection, mark } = d else { continue };
                 let mark =
                     if mark.is_empty() { marks.get(connection).cloned().unwrap_or_default() } else { mark.clone() };
                 if marks.values().any(|m| *m == mark) {
@@ -233,7 +234,7 @@ impl Command for SteelDrawingsCreate {
                     continue;
                 }
                 done.push(mark.clone());
-                let what = SteelDrawing::Joint { connection: id, mark: mark.clone() };
+                let what = StructureDrawing::Joint { connection: id, mark: mark.clone() };
                 match free.pop() {
                     Some(view) => again.push((view, detail_name(mark), what)),
                     None => new.push((detail_name(mark), DETAIL_SCALES[0], what)),
@@ -241,8 +242,8 @@ impl Command for SteelDrawingsCreate {
             }
         }
         let some = !steel::takeoff(p, geom, &label).members.is_empty();
-        if wants("list") && some && !has(&SteelDrawing::Materials {}) {
-            new.push((t!("default-steel-list-name"), 1, SteelDrawing::Materials {}));
+        if wants("list") && some && !has(&StructureDrawing::Materials {}) {
+            new.push((t!("default-steel-list-name"), 1, StructureDrawing::Materials {}));
         }
         if new.is_empty() && again.is_empty() && named.is_empty() {
             return Ok(json!({"views": [], "sheets": []}));
@@ -255,14 +256,14 @@ impl Command for SteelDrawingsCreate {
             }
             for (id, name, what) in again {
                 if let Some(v) = e.view_mut(id) {
-                    (v.name, v.kind) = (name, ViewKind::Drafting { steel: Some(what) });
+                    (v.name, v.kind) = (name, ViewKind::Drafting { structure: Some(what) });
                 }
             }
             Ok(new
                 .into_iter()
                 .map(|(name, scale, steel)| {
                     let id = ViewId(e.alloc_id());
-                    e.add_view(View::new(id, name, scale, ViewKind::Drafting { steel: Some(steel) }))
+                    e.add_view(View::new(id, name, scale, ViewKind::Drafting { structure: Some(steel) }))
                 })
                 .collect())
         })?;
@@ -301,8 +302,8 @@ fn on_paper(s: &mut Session, id: ViewId) -> DVec2 {
 /// smallest when none does), and its size there.
 fn scaled(s: &mut Session, view: ViewId, paper: DVec2) -> Result<DVec2> {
     let scales: &[u32] = match s.project().view(view).map(|v| &v.kind) {
-        Some(ViewKind::Drafting { steel: Some(SteelDrawing::Joint { .. }) }) => &DETAIL_SCALES,
-        Some(ViewKind::Drafting { steel: Some(SteelDrawing::Bases { .. }) }) => &PLAN_SCALES,
+        Some(ViewKind::Drafting { structure: Some(StructureDrawing::Joint { .. }) }) => &DETAIL_SCALES,
+        Some(ViewKind::Drafting { structure: Some(StructureDrawing::Bases { .. }) }) => &PLAN_SCALES,
         _ => &[1],
     };
     let mut size = on_paper(s, view);
@@ -433,7 +434,7 @@ const JOIST: (&str, &str) = ("W", "W150x13");
 const RACK_COLUMN: (&str, &str) = ("W", "W200x35,9 (H)");
 const RACK_BEAM: (&str, &str) = ("W", "W200x22,5");
 
-fn ranged(name: &str, v: f64, low: f64, high: f64) -> Result<f64> {
+pub(crate) fn ranged(name: &str, v: f64, low: f64, high: f64) -> Result<f64> {
     if v.is_finite() && (low..=high).contains(&v) {
         return Ok(v);
     }
@@ -449,7 +450,7 @@ fn section(p: &Project, t: ElementTypeId) -> DVec2 {
 }
 
 /// Runs `make` as one undo step, or not at all.
-fn whole(s: &mut Session, name: String, make: impl FnOnce(&mut Session) -> Result<Value>) -> Result<Value> {
+pub(crate) fn whole(s: &mut Session, name: String, make: impl FnOnce(&mut Session) -> Result<Value>) -> Result<Value> {
     let depth = s.doc.undo_depth();
     match make(s) {
         Ok(v) => {
@@ -529,7 +530,7 @@ fn guardrail_type(e: &mut cc_core::EditCtx, g: &GuardrailSizes) -> ElementTypeId
 }
 
 /// `name`, or the first of `name 2`, `name 3`… no type has.
-fn free_name(p: &Project, name: &str) -> String {
+pub(crate) fn free_name(p: &Project, name: &str) -> String {
     let taken = |n: &str| p.types.values().any(|t| t.name == n);
     if !taken(name) {
         return name.to_string();
@@ -802,7 +803,7 @@ fn deck_type(e: &mut cc_core::EditCtx, t: f64, weight: Option<f64>) -> ElementTy
         }
     };
     let layer = Layer { material, thickness: t, function: LayerFunction::Structure, base_offset: 0.0, height: None };
-    let data = TypeData::Floor { layers: vec![layer] };
+    let data = TypeData::Floor { layers: vec![layer], system: None };
     if let Some(t) = e.project().types.values().find(|t| t.data == data) {
         return t.id;
     }

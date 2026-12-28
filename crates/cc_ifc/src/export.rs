@@ -1297,7 +1297,7 @@ impl<'a> Exporter<'a> {
                         }
                         _ => None,
                     };
-                    let brep = swept.is_none() && (!level || !rect || coped);
+                    let brep = swept.is_none() && (!level || !rect || coped || !g.deep.is_empty());
                     // A swept profile is written exact; other bodies as their chords run.
                     let volume = match swept {
                         Some(_) => section_area(project, &ty.data) * (g.end_ext.0 - g.start_ext.0),
@@ -3680,7 +3680,9 @@ impl<'a> Exporter<'a> {
             return;
         }
         let sloping = matches!(&e.kind, ElementKind::Floor(f) if f.slope.is_some());
-        let (placement, shape) = if self.cut_by_join(id) || sloping {
+        // Ribs seen from below are in its body; rooms closed in the concrete only in its quantities.
+        let ribbed = self.geom.slab_ribs.get(&id).is_some_and(|r| r.drawn && r.open);
+        let (placement, shape) = if self.cut_by_join(id) || sloping || ribbed {
             // Joined elements cut it: the body as it remains.
             let placement = self.local_placement(Some(storey), Frame::at(DVec3::ZERO));
             let items = self.cut_body(id, project.level_elevation(e.level));
@@ -4232,6 +4234,7 @@ pub fn pile_ifc(kind: cc_core::pile::PileKind) -> (&'static str, &'static str, O
         K::Micro => ("USERDEFINED", "CAST_IN_PLACE", Some("MICROPILE")),
         K::PrecastDriven => ("DRIVEN", "PRECAST_CONCRETE", None),
         K::Steel => ("DRIVEN", "PREFAB_STEEL", None),
+        K::Caisson => ("USERDEFINED", "CAST_IN_PLACE", Some("CAISSON")),
         K::Other => ("NOTDEFINED", "NOTDEFINED", None),
     }
 }

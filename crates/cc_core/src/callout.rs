@@ -783,7 +783,7 @@ mod tests {
         let mut detail = View::new(ViewId(11), "D", 10, ViewKind::floor_plan(level));
         detail.crop = Some(CropBox::new(DVec2::ZERO, DVec2::ONE));
         detail.callout = Some(Callout { parent: ViewId(10), rect: None });
-        let mut drafting = View::new(ViewId(12), "R", 10, ViewKind::Drafting { steel: None });
+        let mut drafting = View::new(ViewId(12), "R", 10, ViewKind::Drafting { structure: None });
         drafting.callout = Some(Callout { parent: ViewId(99), rect: Some(CropBox::new(DVec2::ZERO, DVec2::ONE)) });
         for v in [plan, detail, drafting] {
             p.views.insert(v.id, v);

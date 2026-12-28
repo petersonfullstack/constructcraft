@@ -502,6 +502,9 @@ pub enum TypeData {
     },
     Floor {
         layers: Vec<Layer>,
+        /// What its structure layer is made of, when it is not solid (see [`crate::slab`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        system: Option<crate::SlabSystem>,
     },
     Ceiling {
         thickness: f64,
@@ -846,7 +849,7 @@ impl TypeData {
     pub fn materials(&self) -> Vec<&str> {
         match self {
             TypeData::Wall { curtain: Some(c), .. } => c.materials(),
-            TypeData::Wall { layers, .. } | TypeData::Floor { layers } => {
+            TypeData::Wall { layers, .. } | TypeData::Floor { layers, .. } => {
                 layers.iter().map(|l| l.material.as_str()).collect()
             }
             TypeData::Roof { layers, framing, .. } => {
@@ -918,7 +921,7 @@ impl TypeData {
     pub fn cut_material(&self) -> &str {
         match self {
             TypeData::Wall { curtain: Some(c), .. } => c.main_material(),
-            TypeData::Wall { layers, .. } | TypeData::Floor { layers } | TypeData::Roof { layers, .. } => layers
+            TypeData::Wall { layers, .. } | TypeData::Floor { layers, .. } | TypeData::Roof { layers, .. } => layers
                 .iter()
                 .find(|l| l.function == LayerFunction::Structure)
                 .or_else(|| layers.iter().max_by(|a, b| a.thickness.total_cmp(&b.thickness)))
@@ -945,7 +948,10 @@ impl TypeData {
                     c.rename_material(old, new);
                 }
             }
-            TypeData::Floor { layers } => layers.iter_mut().for_each(|l| fix(&mut l.material)),
+            TypeData::Floor { layers, system } => {
+                layers.iter_mut().for_each(|l| fix(&mut l.material));
+                system.iter_mut().filter_map(|s| s.filler.as_mut()).for_each(|f| fix(&mut f.material));
+            }
             TypeData::Roof { layers, framing, .. } => {
                 layers.iter_mut().for_each(|l| fix(&mut l.material));
                 fix(&mut framing.material);
@@ -1102,7 +1108,8 @@ pub enum FoundationKind {
 
 /// The top of a pad footing as a truncated pyramid: the sides rise straight
 /// to `edge`, then the top slopes up to a flat of `top_width` × `top_length`
-/// (along the pad's width and length, centered) at the type's `thickness`.
+/// (along the pad's width and length, centered but where its pad says
+/// otherwise: [`crate::Foundation::flat`]) at the type's `thickness`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PadTaper {
     pub edge: f64,
@@ -1120,7 +1127,7 @@ impl PadTaper {
     /// Volume of the pad.
     pub fn volume(&self, width: f64, length: f64, thickness: f64) -> f64 {
         let (w, l) = (self.top_width, self.top_length);
-        // Exact for sides that slope at different rates too (a prismatoid).
+        // Exact for sides that slope at different rates too (a prismatoid), wherever the flat is.
         let middle = (width + w) * (length + l) / 4.0;
         width * length * self.edge + (thickness - self.edge) * (width * length + 4.0 * middle + w * l) / 6.0
     }
@@ -1317,7 +1324,7 @@ impl ElementType {
     pub fn layers(&self) -> &[Layer] {
         match &self.data {
             TypeData::Wall { curtain: Some(_), .. } => &[],
-            TypeData::Wall { layers, .. } | TypeData::Floor { layers } | TypeData::Roof { layers, .. } => layers,
+            TypeData::Wall { layers, .. } | TypeData::Floor { layers, .. } | TypeData::Roof { layers, .. } => layers,
             _ => &[],
         }
     }

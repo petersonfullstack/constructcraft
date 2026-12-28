@@ -119,7 +119,7 @@ fn check_layer_extents(data: &TypeData) -> Result<()> {
         TypeData::Wall { layers, .. } => {
             layer_extent::check(layers).map_err(|(i, e)| EngineError::invalid(format!("layer {}: {e}", i + 1)))
         }
-        TypeData::Floor { layers } | TypeData::Roof { layers, .. } if layer_extent::any(layers) => {
+        TypeData::Floor { layers, .. } | TypeData::Roof { layers, .. } if layer_extent::any(layers) => {
             Err(EngineError::invalid("base_offset and height apply to the layers of wall types only"))
         }
         _ => Ok(()),
@@ -265,7 +265,8 @@ impl Command for TypeSet {
         let mut data = params.as_ref().map(|patch| patch_variant(&ty.data, patch)).transpose()?;
         // A pipe type's size must be a row of its series (checked before the
         // edit: finishing it would make a type of an unknown size free).
-        if let Some(d) = &data {
+        if let Some(d) = &mut data {
+            super::slabs::fit(d)?;
             super::pipes::check_size(p, d)?;
             check_layer_extents(d)?;
             if let TypeData::Trench(spec) = d {

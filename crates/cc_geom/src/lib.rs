@@ -50,6 +50,7 @@ pub mod section_box;
 pub mod sizing;
 pub mod skeleton;
 mod slab_rebar;
+pub mod slab_ribs;
 mod solid;
 pub mod stair;
 pub mod strip;
