@@ -168,6 +168,7 @@ pub use pipe_series::{
 };
 pub use placement::Placement;
 pub use profile::{ProfilePoint, SketchPlane};
+pub use project::natural_cmp;
 pub use project::{
     Group, Level, Project, ProjectField, ProjectInfo, can_join_geometry, join_priority, template_default,
 };
@@ -188,8 +189,8 @@ pub use structural_profile::{ProfileDef, ProfileMaterial, ProfileShape, SectionO
 pub use sun::{SunDate, SunInterval, SunMode, SunPreset, SunSettings, SunSite, SunState};
 pub use transform::PlanTransform;
 pub use types::{
-    Category, ColumnSection, ElementType, FoundationKind, Layer, LayerFunction, PadTaper, SectionShape, StripHaunch,
-    TypeData, TypeInfo, WallFunction, stair_layout,
+    Category, ColumnSection, ElementType, FoundationKind, Layer, LayerFunction, PadTaper, RailingTubes, SectionShape,
+    StripHaunch, TOE_BOARD, TypeData, TypeInfo, WallFunction, stair_layout,
 };
 pub use units::{AreaUnit, LengthUnit, MeasurementSystem, NumberStyle, SlopeUnit, Units, VolumeUnit};
 pub use view::{

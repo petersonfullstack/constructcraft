@@ -601,8 +601,12 @@ pub enum ViewKind {
     },
     /// A 2D view independent of the model, with its own scale: it shows no
     /// model geometry, only what is drawn in it (the elements it owns, such
-    /// as text notes, dimensions and imported CAD drawings).
-    Drafting {},
+    /// as text notes, dimensions and imported CAD drawings), over the
+    /// drawing of the steel structure it follows, if any.
+    Drafting {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        steel: Option<crate::connection::SteelDrawing>,
+    },
     Schedule {
         category: Category,
         #[serde(default)]
@@ -1518,7 +1522,7 @@ mod paper_tests {
             ShadingSettings { ambient: ShadingSettings::MIN_AMBIENT, shadow: ShadingSettings::DEFAULT_SHADOW }
         );
         assert!(bad.is_valid());
-        let view = View::new(ViewId(1), "v", 100, ViewKind::Drafting {});
+        let view = View::new(ViewId(1), "v", 100, ViewKind::Drafting { steel: None });
         assert!(!ron::to_string(&view).unwrap().contains("shading"));
         let back: View = ron::from_str(&ron::to_string(&view).unwrap()).unwrap();
         assert_eq!(back.shading, d);

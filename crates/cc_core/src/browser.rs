@@ -357,7 +357,7 @@ mod tests {
         add(11, "Ground", ViewKind::floor_plan(LevelId(1)));
         add(12, "Walls", ViewKind::floor_plan(LevelId(1)));
         add(13, "Ground", ViewKind::ceiling_plan(LevelId(1)));
-        add(14, "Notes", ViewKind::Drafting {});
+        add(14, "Notes", ViewKind::Drafting { steel: None });
         if let Some(ViewKind::FloorPlan { mep, .. }) = p.views.get_mut(&ViewId(12)).map(|v| &mut v.kind) {
             *mep = Some(MepDiscipline::Electrical);
         }

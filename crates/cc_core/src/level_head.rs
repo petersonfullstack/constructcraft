@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn views_without_levels_keep_no_level_heads() {
-        let mut v = View::new(ViewId(1), "Drafting", 10, ViewKind::Drafting {});
+        let mut v = View::new(ViewId(1), "Drafting", 10, ViewKind::Drafting { steel: None });
         v.level_heads.insert(LevelId(1), LevelHead { hidden: true, ..Default::default() });
         assert_eq!(repair_view_level_heads(&mut v, &BTreeSet::from([LevelId(1)])), 1);
         assert!(v.level_heads.is_empty());

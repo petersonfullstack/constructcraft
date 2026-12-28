@@ -22,13 +22,20 @@ fn created(v: &Value) -> Vec<u64> {
 
 /// Two columns 5 m apart with a beam between them (`main`), a beam from
 /// the right column out to (5, 4) (`out`, its far end free) and one from
-/// the middle of `main` to (2.5, -3) (`tee`, its start on `main`).
+/// the middle of `main` to (2.5, -3) (`tee`, its start on `main`), of steel.
 fn frame(s: &mut Session) -> ([u64; 2], u64, u64, u64) {
     let a = id(&run(s, "column_create", json!({"position": [0, 0]})));
     let b = id(&run(s, "column_create", json!({"position": [5, 0]})));
     let main = id(&run(s, "beam_create", json!({"start": [0, 0], "end": [5, 0]})));
     let out = id(&run(s, "beam_create", json!({"start": [5, 0], "end": [5, 4]})));
     let tee = id(&run(s, "beam_create", json!({"start": [2.5, 0], "end": [2.5, -3]})));
+    for (category, series, row, members) in
+        [("column", "HP", "HP310x93 (H)", vec![a, b]), ("beam", "W", "W360x51", vec![main, out, tee])]
+    {
+        run(s, "profile_import", json!({"series": series, "designations": [row]}));
+        let made = run(s, "profile_type_create", json!({"category": category, "profile": row}));
+        run(s, "elements_set_type", json!({"ids": members, "type": made["id"]}));
+    }
     ([a, b], main, out, tee)
 }
 

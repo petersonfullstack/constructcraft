@@ -8,7 +8,7 @@ Every command runs the same way from the desktop app, `ccad run` / `ccad script`
 
 - **Project and files**: [`project_new`](#project_new), [`project_open`](#project_open), [`project_save`](#project_save), [`project_template_save`](#project_template_save), [`project_info`](#project_info), [`project_info_set`](#project_info_set), [`site_get`](#site_get), [`site_set`](#site_set), [`site_context_import`](#site_context_import), [`undo`](#undo), [`redo`](#redo), [`units_get`](#units_get), [`units_set`](#units_set), [`language_set`](#language_set), [`ifc_import`](#ifc_import), [`skp_import`](#skp_import), [`skp_component_load`](#skp_component_load), [`obj_import`](#obj_import), [`gltf_import`](#gltf_import), [`gltf_component_load`](#gltf_component_load), [`step_component_load`](#step_component_load), [`ifc_export`](#ifc_export), [`gltf_export`](#gltf_export), [`sheet_export`](#sheet_export), [`view_export`](#view_export), [`view_render`](#view_render), [`schedule_export_csv`](#schedule_export_csv), [`component_load`](#component_load), [`component_library_list`](#component_library_list), [`component_save`](#component_save), [`cad_import`](#cad_import), [`image_import`](#image_import), [`cad_layers`](#cad_layers), [`cad_layers_set`](#cad_layers_set), [`cad_explode`](#cad_explode)
 - **Queries**: [`categories_list`](#categories_list), [`levels_list`](#levels_list), [`types_list`](#types_list), [`type_get`](#type_get), [`elements_list`](#elements_list), [`element_get`](#element_get), [`groups_list`](#groups_list), [`measure`](#measure), [`views_list`](#views_list), [`view_get`](#view_get), [`materials_list`](#materials_list), [`material_get`](#material_get), [`schedule_table`](#schedule_table)
-- **Creating elements**: [`wall_create`](#wall_create), [`walls_create`](#walls_create), [`wall_fillet`](#wall_fillet), [`curtain_type_create`](#curtain_type_create), [`curtain_get`](#curtain_get), [`curtain_grid_set`](#curtain_grid_set), [`curtain_panel_set`](#curtain_panel_set), [`door_create`](#door_create), [`door_type_create`](#door_type_create), [`window_create`](#window_create), [`niche_type_create`](#niche_type_create), [`niche_create`](#niche_create), [`wall_opening_type_create`](#wall_opening_type_create), [`wall_opening_create`](#wall_opening_create), [`wall_opening_set`](#wall_opening_set), [`floor_create`](#floor_create), [`floor_opening_add`](#floor_opening_add), [`floor_opening_remove`](#floor_opening_remove), [`ceiling_create`](#ceiling_create), [`roof_create`](#roof_create), [`roof_edge_set`](#roof_edge_set), [`roof_join`](#roof_join), [`roof_unjoin`](#roof_unjoin), [`roof_opening_remove`](#roof_opening_remove), [`room_create`](#room_create), [`room_separator_create`](#room_separator_create), [`area_schemes_list`](#area_schemes_list), [`area_scheme_create`](#area_scheme_create), [`area_scheme_set`](#area_scheme_set), [`area_scheme_delete`](#area_scheme_delete), [`area_plan_create`](#area_plan_create), [`area_legend_set`](#area_legend_set), [`area_boundary_create`](#area_boundary_create), [`area_create`](#area_create), [`grid_create`](#grid_create), [`grid_from_walls`](#grid_from_walls), [`column_create`](#column_create), [`beam_create`](#beam_create), [`columns_at_grids`](#columns_at_grids), [`beams_on_grids`](#beams_on_grids), [`beams_between_columns`](#beams_between_columns), [`grid_frame_create`](#grid_frame_create), [`slab_join_supports`](#slab_join_supports), [`structure_number`](#structure_number), [`brace_create`](#brace_create), [`braces_between_columns`](#braces_between_columns), [`truss_create`](#truss_create), [`bracing_create`](#bracing_create), [`rebar_create`](#rebar_create), [`rebar_typical`](#rebar_typical), [`rebar_copy`](#rebar_copy), [`rebar_place`](#rebar_place), [`wall_rebar_create`](#wall_rebar_create), [`slab_rebar_create`](#slab_rebar_create), [`strip_rebar_create`](#strip_rebar_create), [`pile_cap_rebar_create`](#pile_cap_rebar_create), [`pile_rebar_create`](#pile_rebar_create), [`bar_marks_list`](#bar_marks_list), [`bar_marks_update`](#bar_marks_update), [`bar_marks_renumber`](#bar_marks_renumber), [`bar_marking_set`](#bar_marking_set), [`bar_length_check`](#bar_length_check), [`bending_schedule_create`](#bending_schedule_create), [`room_finishing_schedule_create`](#room_finishing_schedule_create), [`bar_tag_create`](#bar_tag_create), [`connections_create`](#connections_create), [`analytical_model`](#analytical_model), [`analytical_export`](#analytical_export), [`footing_create`](#footing_create), [`strip_footing_create`](#strip_footing_create), [`foundation_slab_create`](#foundation_slab_create), [`footings_under_columns`](#footings_under_columns), [`strip_footings_under_walls`](#strip_footings_under_walls), [`pile_type_create`](#pile_type_create), [`pile_create`](#pile_create), [`pile_cap_type_create`](#pile_cap_type_create), [`pile_cap_create`](#pile_cap_create), [`pile_caps_under_columns`](#pile_caps_under_columns), [`tie_beams_create`](#tie_beams_create), [`stair_create`](#stair_create), [`stair_check`](#stair_check), [`stair_railings_add`](#stair_railings_add), [`railing_host_set`](#railing_host_set), [`ramp_create`](#ramp_create), [`ramp_check`](#ramp_check), [`roof_check`](#roof_check), [`mass_create`](#mass_create), [`sketch_get`](#sketch_get), [`sketch_set`](#sketch_set), [`mass_floors_set`](#mass_floors_set), [`mass_floors`](#mass_floors), [`mass_type_create`](#mass_type_create), [`sweep_create`](#sweep_create), [`sweep_type_create`](#sweep_type_create), [`sweep_profile_set`](#sweep_profile_set), [`shaft_create`](#shaft_create), [`interior_elevations_create`](#interior_elevations_create), [`interior_elevation_faces_set`](#interior_elevation_faces_set), [`interior_elevation_mode_set`](#interior_elevation_mode_set), [`shaft_type_create`](#shaft_type_create), [`topography_create`](#topography_create), [`topography_points_set`](#topography_points_set), [`topography_type_create`](#topography_type_create), [`pad_create`](#pad_create), [`pad_type_create`](#pad_type_create), [`property_line_create`](#property_line_create), [`property_line_set`](#property_line_set), [`property_line_get`](#property_line_get), [`property_line_type_create`](#property_line_type_create), [`mass_face_move`](#mass_face_move), [`mass_walls_create`](#mass_walls_create), [`mass_slabs_create`](#mass_slabs_create), [`mass_roof_create`](#mass_roof_create), [`ramp_type_create`](#ramp_type_create), [`railing_create`](#railing_create), [`component_place`](#component_place)
+- **Creating elements**: [`wall_create`](#wall_create), [`walls_create`](#walls_create), [`wall_fillet`](#wall_fillet), [`curtain_type_create`](#curtain_type_create), [`curtain_get`](#curtain_get), [`curtain_grid_set`](#curtain_grid_set), [`curtain_panel_set`](#curtain_panel_set), [`door_create`](#door_create), [`door_type_create`](#door_type_create), [`window_create`](#window_create), [`niche_type_create`](#niche_type_create), [`niche_create`](#niche_create), [`wall_opening_type_create`](#wall_opening_type_create), [`wall_opening_create`](#wall_opening_create), [`wall_opening_set`](#wall_opening_set), [`floor_create`](#floor_create), [`floor_opening_add`](#floor_opening_add), [`floor_opening_remove`](#floor_opening_remove), [`ceiling_create`](#ceiling_create), [`roof_create`](#roof_create), [`roof_edge_set`](#roof_edge_set), [`roof_join`](#roof_join), [`roof_unjoin`](#roof_unjoin), [`roof_opening_remove`](#roof_opening_remove), [`room_create`](#room_create), [`room_separator_create`](#room_separator_create), [`area_schemes_list`](#area_schemes_list), [`area_scheme_create`](#area_scheme_create), [`area_scheme_set`](#area_scheme_set), [`area_scheme_delete`](#area_scheme_delete), [`area_plan_create`](#area_plan_create), [`area_legend_set`](#area_legend_set), [`area_boundary_create`](#area_boundary_create), [`area_create`](#area_create), [`grid_create`](#grid_create), [`grid_from_walls`](#grid_from_walls), [`column_create`](#column_create), [`beam_create`](#beam_create), [`columns_at_grids`](#columns_at_grids), [`beams_on_grids`](#beams_on_grids), [`beams_between_columns`](#beams_between_columns), [`grid_frame_create`](#grid_frame_create), [`slab_join_supports`](#slab_join_supports), [`structure_number`](#structure_number), [`brace_create`](#brace_create), [`braces_between_columns`](#braces_between_columns), [`truss_create`](#truss_create), [`bracing_create`](#bracing_create), [`rebar_create`](#rebar_create), [`rebar_typical`](#rebar_typical), [`rebar_copy`](#rebar_copy), [`rebar_place`](#rebar_place), [`wall_rebar_create`](#wall_rebar_create), [`slab_rebar_create`](#slab_rebar_create), [`strip_rebar_create`](#strip_rebar_create), [`pile_cap_rebar_create`](#pile_cap_rebar_create), [`pile_rebar_create`](#pile_rebar_create), [`bar_marks_list`](#bar_marks_list), [`bar_marks_update`](#bar_marks_update), [`bar_marks_renumber`](#bar_marks_renumber), [`bar_marking_set`](#bar_marking_set), [`bar_length_check`](#bar_length_check), [`bending_schedule_create`](#bending_schedule_create), [`room_finishing_schedule_create`](#room_finishing_schedule_create), [`bar_tag_create`](#bar_tag_create), [`connections_create`](#connections_create), [`connection_try`](#connection_try), [`steel_list`](#steel_list), [`steel_drawings_create`](#steel_drawings_create), [`steel_platform_create`](#steel_platform_create), [`pipe_rack_create`](#pipe_rack_create), [`ladder_create`](#ladder_create), [`guardrail_create`](#guardrail_create), [`steel_stair_type_create`](#steel_stair_type_create), [`analytical_model`](#analytical_model), [`analytical_export`](#analytical_export), [`footing_create`](#footing_create), [`strip_footing_create`](#strip_footing_create), [`foundation_slab_create`](#foundation_slab_create), [`footings_under_columns`](#footings_under_columns), [`strip_footings_under_walls`](#strip_footings_under_walls), [`pile_type_create`](#pile_type_create), [`pile_create`](#pile_create), [`pile_cap_type_create`](#pile_cap_type_create), [`pile_cap_create`](#pile_cap_create), [`pile_caps_under_columns`](#pile_caps_under_columns), [`tie_beams_create`](#tie_beams_create), [`stair_create`](#stair_create), [`stair_check`](#stair_check), [`stair_railings_add`](#stair_railings_add), [`railing_host_set`](#railing_host_set), [`ramp_create`](#ramp_create), [`ramp_check`](#ramp_check), [`roof_check`](#roof_check), [`mass_create`](#mass_create), [`sketch_get`](#sketch_get), [`sketch_set`](#sketch_set), [`mass_floors_set`](#mass_floors_set), [`mass_floors`](#mass_floors), [`mass_type_create`](#mass_type_create), [`sweep_create`](#sweep_create), [`sweep_type_create`](#sweep_type_create), [`sweep_profile_set`](#sweep_profile_set), [`shaft_create`](#shaft_create), [`interior_elevations_create`](#interior_elevations_create), [`interior_elevation_faces_set`](#interior_elevation_faces_set), [`interior_elevation_mode_set`](#interior_elevation_mode_set), [`shaft_type_create`](#shaft_type_create), [`topography_create`](#topography_create), [`topography_points_set`](#topography_points_set), [`topography_type_create`](#topography_type_create), [`pad_create`](#pad_create), [`pad_type_create`](#pad_type_create), [`property_line_create`](#property_line_create), [`property_line_set`](#property_line_set), [`property_line_get`](#property_line_get), [`property_line_type_create`](#property_line_type_create), [`mass_face_move`](#mass_face_move), [`mass_walls_create`](#mass_walls_create), [`mass_slabs_create`](#mass_slabs_create), [`mass_roof_create`](#mass_roof_create), [`ramp_type_create`](#ramp_type_create), [`railing_create`](#railing_create), [`component_place`](#component_place)
 - **Building services**: [`pipe_create`](#pipe_create), [`pipe_bury`](#pipe_bury), [`pipe_supports_create`](#pipe_supports_create), [`pipe_series_supports_set`](#pipe_series_supports_set), [`trench_create`](#trench_create), [`trench_type_create`](#trench_type_create), [`trench_takeoff`](#trench_takeoff), [`conduit_create`](#conduit_create), [`cable_tray_create`](#cable_tray_create), [`cable_tray_type_create`](#cable_tray_type_create), [`valve_place`](#valve_place), [`valve_type_create`](#valve_type_create), [`device_type_create`](#device_type_create), [`lps_conductor_create`](#lps_conductor_create), [`lps_conductor_type_create`](#lps_conductor_type_create), [`earth_ring_create`](#earth_ring_create), [`air_terminal_place`](#air_terminal_place), [`earth_electrode_place`](#earth_electrode_place), [`lps_check`](#lps_check), [`rack_place`](#rack_place), [`data_outlet_place`](#data_outlet_place), [`cabling_list`](#cabling_list), [`systems_list`](#systems_list), [`system_create`](#system_create), [`system_set`](#system_set), [`system_delete`](#system_delete), [`system_assign`](#system_assign), [`circuit_loads`](#circuit_loads), [`mep_fittings`](#mep_fittings), [`mep_connect`](#mep_connect), [`mep_sizing`](#mep_sizing), [`pipe_hydraulics`](#pipe_hydraulics), [`mep_size_apply`](#mep_size_apply), [`pipe_catalog`](#pipe_catalog), [`pipe_series_list`](#pipe_series_list), [`pipe_series_get`](#pipe_series_get), [`pipe_series_import`](#pipe_series_import), [`pipe_series_export`](#pipe_series_export), [`pipe_series_delete`](#pipe_series_delete), [`pipe_series_set`](#pipe_series_set), [`pipe_transition_set`](#pipe_transition_set), [`pipe_transition_delete`](#pipe_transition_delete), [`pipe_takeoff`](#pipe_takeoff), [`pipe_takeoff_export`](#pipe_takeoff_export), [`pipe_type_create`](#pipe_type_create)
 - **Room finishes**: [`finish_list`](#finish_list), [`finish_get`](#finish_get), [`finish_create`](#finish_create), [`finish_duplicate`](#finish_duplicate), [`finish_set`](#finish_set), [`finish_delete`](#finish_delete), [`finish_scheme_list`](#finish_scheme_list), [`finish_scheme_create`](#finish_scheme_create), [`finish_scheme_duplicate`](#finish_scheme_duplicate), [`finish_scheme_set`](#finish_scheme_set), [`finish_scheme_delete`](#finish_scheme_delete), [`room_finish_set`](#room_finish_set), [`room_finish_clear`](#room_finish_clear), [`finish_measurement_get`](#finish_measurement_get), [`finish_measurement_set`](#finish_measurement_set), [`finish_index`](#finish_index)
 - **Clash detection**: [`clash_tests_list`](#clash_tests_list), [`clash_test_get`](#clash_test_get), [`clash_test_create`](#clash_test_create), [`clash_test_set`](#clash_test_set), [`clash_test_delete`](#clash_test_delete), [`clash_test_run`](#clash_test_run), [`clash_set`](#clash_set), [`bcf_export`](#bcf_export), [`bcf_read`](#bcf_read)
@@ -1336,14 +1336,118 @@ No parameters.
 
 ### `connections_create`
 
-*edit* — Place steel or timber connections of one `kind` at every member end that suits it: `base_plate` under columns; `end_plate` and `timber_bolts` at beam ends that stop at a column; `fin_plate` at beam ends at a column or another beam; `hanger` at beam ends at another beam. Ends that already have a connection are skipped. Plates and bolts follow their member. One undo step; returns the new ids (`created`) and how many ends were `skipped`.
+*edit* — Place steel or timber connections of one `kind` at every member end that suits it: `base_plate` under columns and `column_splice` under those that stand on another; `end_plate`, `flange_plates`, `flange_welds`, `knee` (a rafter's end plate with a haunch) and `timber_bolts` at beam ends that stop at a column; `fin_plate` and `clip_angle` at beam ends at a column or another beam, whose flanges the beam is notched for; `beam_splice` where two beams meet in line; `gusset` at brace ends; `hanger` at beam ends at another beam. Ends that already have a connection are skipped, unless `replace`. Plates and bolts follow their member, which is cut to them. One undo step; returns the new ids (`created`) and the member of each (`members`), how many ends were `skipped` and whose (`skipped_members`), and the ends it does not go on (`refused`: `member`, `end` and `why`).
 
 | Parameter | Type | | Description |
 |---|---|---|---|
-| `kind` | string | required | `base_plate`, `end_plate`, `fin_plate`, `timber_bolts` or `hanger`. |
+| `kind` | string | required | `base_plate`, `end_plate`, `fin_plate`, `timber_bolts`, `hanger`, `clip_angle`, `flange_plates`, `flange_welds`, `beam_splice`, `column_splice`, `gusset` or `knee`. |
+| `end` | string | optional | Beams: only their `start` or `end` (default: both). |
 | `level` | id or name | optional | Level id or name when no `members` are given (default: the active level, else every level); ignored with `members`. |
-| `members` | [id, …] | optional | Column ids (base plates) or beam ids (the other kinds); default: every one of `level`. |
-| `params` | JSON | optional | Sizes to change from the kind's defaults, meters: `thickness`, `width` and `length` (0: from the member's section plus `edge`), `bolt_diameter`, `rows` and `columns` (1 to 10), `spacing`, `edge`, `anchor_length`. Lengths are 0.001 to 2. |
+| `members` | [id, …] | optional | Column ids (base plates and column splices) or beam ids (the other kinds); default: every one of `level`. |
+| `params` | JSON | optional | Sizes to change from the kind's defaults, meters: `thickness`, `width` and `length` (0: from the member's section plus `edge`), `bolt_diameter`, `hole`, `rows` and `columns` (1 to 10), `spacing`, `gauge`, `gauge_outer`, `first`, `pitch`, `edge`, `edge_end`, `clearance`, `standoff`, `extend_top`, `extend_bottom`, `weld`, `weld_flange`, `penetration`, `web_penetration`, `shop_welded`, `leg`, `leg_thickness`, `flange_thickness`, `flange_width`, `flange_rows`, `flange_first`, `stiffener`, `haunch_length`, `haunch_depth`, `anchor_length`, `projection`, `grout`. Lengths are 0.001 to 2 (a haunch's up to 10); but for the first ones, 0 means none or worked out. |
+| `replace` | boolean | optional | Put it in the place of the connection an end already has. |
+| `spec` | JSON | optional | What it is made of and carries: `steel`, `bolts`, `electrode`, `standard` (texts) and `forces` (`n`, `v`, `m`: design values at the member's end, kN and kN·m). Its `profile` is written by itself: the member's, which its sizes are for. |
+
+### `connection_try`
+
+*query* — What a connection would be, without placing it: the values `element_get` derives (`plates`, `bolt_count`, `rooms`…) for the first end of `member` it goes on, with that `end`; else the `warning`.
+
+| Parameter | Type | | Description |
+|---|---|---|---|
+| `kind` | string | required | As `connections_create` has it. |
+| `member` | integer | required | The column or the beam. |
+| `end` | string | optional | Beams: only their `start` or `end` (default: the first it goes on). |
+| `params` | JSON | optional | Sizes to change from the kind's defaults, as `connections_create` has them. |
+
+### `steel_list`
+
+*query* — What the steel structure is made of: `members` (each steel column and beam: `profile`, `material`, `length` as cut, `mass_per_meter`, `mass`, and its `section`: depth `d`, width `b`, web `tw` and flanges `tf`, 0 without), `joints` (each connection that built something: its `mark`, shared by those alike, its `kind` and `member`), `plates` and `bolts` (those alike together), other `pieces` of metal (stairs, railings, ladders, decks), and the `mass` of each and of all, kilograms, with the plan area of the `floors` and what the steel buildings cover (`covered`). What is demolished is left out, and so is what stood there already (`existing`, kilograms). `idle` are the connections that build nothing: their `id`, `member`, `end`, `kind` and `why`. `tables` has the same as the lists print it: a `title`, `headers`, `rows` and `totals` each.
+
+No parameters.
+
+### `steel_drawings_create`
+
+*edit* — Make the drawings of the steel structure that are missing: a detail (1:10) of each connection unlike the others, the plan of the base plates of each level that has them, and the lists of materials; and place them on new sheets, as many as they need, each at a scale that lets it on one. The drawings follow the model. The connections keep the marks they get here (`mark`) until their sizes change, and the detail of a mark that is no more is given to another. One undo step; returns the new `views` and `sheets`.
+
+| Parameter | Type | | Description |
+|---|---|---|---|
+| `sheets` | boolean | optional | Place them on new sheets (default true). |
+| `size` | string or object | optional | The paper of the sheets (default: that of the last sheet created). |
+| `what` | [string, …] | optional | Which: `joints`, `bases`, `list` (default: all). |
+
+### `steel_platform_create`
+
+*edit* — Create a steel platform: columns, beams between them, joists every `joist_spacing` across the width, a deck over them and a guardrail on the sides asked for, with the deck's top `height` over the level. Default types come from the profile catalog (columns `W150x22,5 (H)`, beams `W200x15`, joists `W150x13`), made when missing. The deck is a floor of its own type, which weighs `deck_weight`. Every piece is an ordinary element. One undo step; returns the ids by kind.
+
+| Parameter | Type | | Description |
+|---|---|---|---|
+| `origin` | [x, y] | required | One corner in plan. |
+| `bays` | integer | optional | Bays along it, 1 to 20 (default: as many as keep them within 4 m). |
+| `beam_type` | id or name | optional | Beam type id or name. |
+| `column_type` | id or name | optional | Column type id or name. |
+| `deck_thickness` | number | optional | Thickness of the deck, meters (default 0.00635, a checkered plate; a grating: 0.03). |
+| `deck_weight` | number | optional | What the deck weighs, kg/m² (default: solid steel as thick). |
+| `guardrail` | object | optional | The sizes of its guardrails. |
+| `guardrails` | [string, …] | optional | Sides with a guardrail: `front` (along the length, by the origin), `right`, `back`, `left` (default: all). |
+| `height` | number | optional | Top of the deck above the level, 0.3 to 30 (default 3). |
+| `joist_spacing` | number | optional | Joist to joist at most, meters, 0.2 to 3 (default 1). |
+| `joist_type` | id or name | optional | Joist (beam) type id or name. |
+| `legs` | boolean | optional | Whether it stands on columns of its own (default) or its beams rest on what is there. |
+| `length` | number | optional | Between the axes of its outer columns, meters, 0.6 to 60 (default 6). |
+| `level` | id or name | optional | Level id or name (default: the lowest level). |
+| `rotation` | number | optional | Turn of its length, degrees counter-clockwise (default 0). |
+| `width` | number | optional | The same across it, 0.5 to 30 (default 3). |
+
+### `pipe_rack_create`
+
+*edit* — Create a pipe rack: portals of two columns every `spacing` along a line, a beam across each at every one of the `tiers`, and beams along both sides between the portals at the same heights. Default types come from the profile catalog (columns `W200x35,9 (H)`, beams `W200x22,5`), made when missing. One undo step; returns the ids by kind.
+
+| Parameter | Type | | Description |
+|---|---|---|---|
+| `end` | [x, y] | required | The middle of the last one, 0.5 to 500 m from it. |
+| `start` | [x, y] | required | The middle of the first portal. |
+| `beam_type` | id or name | optional | Beam type id or name. |
+| `column_type` | id or name | optional | Column type id or name. |
+| `level` | id or name | optional | Level id or name (default: the lowest level). |
+| `spacing` | number | optional | Portal to portal at most, 1 to 15 (default 6). |
+| `tiers` | [number, …] | optional | Top of the beams of each tier above the level, meters, from the lowest (default 4.5 and 6). |
+| `width` | number | optional | Column axis to column axis, meters, 0.5 to 20 (default 3). |
+
+### `ladder_create`
+
+*edit* — Create a fixed vertical ladder with, over 3.5 m, a safety cage: rails, rungs, brackets to the wall behind it and hoops with their bars. Its sizes start at those of NR-12, Annex III, item 13, and are parameters of the component it is (`component_params_set`). One undo step; returns the `id` and its `type`.
+
+| Parameter | Type | | Description |
+|---|---|---|---|
+| `position` | [x, y] | required | The foot of the ladder in plan, at its rungs. |
+| `base_offset` | number | optional | Its foot above the level, meters. |
+| `height` | number | optional | From its foot to the floor it goes up to, meters, 0.5 to 30 (default 3). |
+| `level` | id or name | optional | Level id or name (default: the lowest level). |
+| `params` | object | optional | Values of its parameters: `width`, `spacing` (rungs at most), `rung`, `over` (rails past the upper floor), `gap` (to the wall), `cage` (1 or 0), `cage_from`, `cage_diameter`, `hoops`, `bars`. |
+| `rotation` | number | optional | Turn in plan, degrees: at 0 one climbs it facing +Y, the wall behind it. |
+
+### `guardrail_create`
+
+*edit* — Put a guardrail of steel tubes (NR-12, Annex III: rail at 1.10 m, middle rail at 0.70 m, toe board of 0.20 m, all of which `sizes` changes) along a path, or make a stair's railings such ones (`railings`). One undo step; returns its `id` (or the `railings`) and its `type`.
+
+| Parameter | Type | | Description |
+|---|---|---|---|
+| `base_offset` | number | optional | Base above the level, meters. |
+| `level` | id or name | optional | Level id or name (default: the lowest level). |
+| `path` | [[x, y], …] | optional | Points of the path (at least 2). |
+| `railings` | [id, …] | optional | Railings already there, to be made of these tubes, instead of a path. |
+| `sizes` | object | optional | The sizes of its rails, posts and toe board. |
+
+### `steel_stair_type_create`
+
+*edit* — The type of a steel stair, made when the project has none like it: two stringers of plate and open treads of checkered plate or grating, by NR-12, Annex III, 11 (60 cm wide or more, treads of 15 cm or more, risers of 25 cm at most, 60 to 66 cm in `g + 2h`). Returns its `type`.
+
+| Parameter | Type | | Description |
+|---|---|---|---|
+| `grating` | number | optional | Treads of a grating that weighs this, kg/m² (default: checkered plate). |
+| `max_riser` | number | optional | Highest riser, 0.1 to 0.25 (default 0.2). |
+| `tread` | number | optional | Tread, 0.15 to 0.5 (default 0.25). |
+| `width` | number | optional | Width, meters, 0.6 to 5 (default 0.8). |
 
 ### `analytical_model`
 
@@ -1536,7 +1640,7 @@ No parameters.
 
 ### `stair_check`
 
-*query* — Check a stair's steps: riser count and height, tread on the walking line, Blondel's step `2 × riser + tread` and the rules of its type they break (riser out of range, short tread, step out of the Blondel range, short landing). `landings` lists each landing's elevation and the places round its edge where a post can stand under an assembled stair (where its beams reach the edge), with their plan points and whether one stands there.
+*query* — Check a stair's steps: riser count and height, tread on the walking line, Blondel's step `2 × riser + tread` and the rules of its type they break (riser out of range, short tread, step out of the Blondel range, short landing). `flights` has how high each flight goes; `landings` lists each landing's elevation and the places round its edge where a post can stand under an assembled stair (where its beams reach the edge), with their plan points and whether one stands there.
 
 | Parameter | Type | | Description |
 |---|---|---|---|
@@ -4519,12 +4623,13 @@ No parameters.
 
 ### `view_create`
 
-*edit* — Create a view. `kind` is `floor_plan` or `ceiling_plan` (with `level`), `section` (with `start`, `end` and optional `depth`), `elevation` (with `direction`: north, south, east or west), `structural_plan` (with `level`: a formwork plan of the structure, tagged), `roof_plan` (with `level`: the model seen from above, uncut, roofs hiding what is under them), `plumbing_plan`, `electrical_plan`, `communications_plan` and `lightning_plan` (with `level`: the pipes, the conduits and devices, the structured cabling, or the lightning protection, over the architecture, tagged), `three_d`, `analytical` (a 3D view of the analytical model), `rebar` (a 3D view of the reinforcement), `legend` (all types), `drafting` (a 2D view independent of the model, showing only the text, dimensions and imported drawings placed in it; 1:10 by default), `schedule` (with `category`), `panel_diagram` (with `panel`: the single-line diagram and load schedule of a distribution board; default the only board) or `sheet` (with the paper and title block of the last sheet created and the next number in its numbering, `E-01` → `E-02`; the first sheet is A3, ANSI B in imperial projects, numbered `A101`, with the first title block type; `size`, `number` and `title_block` choose them).
+*edit* — Create a view. `kind` is `floor_plan` or `ceiling_plan` (with `level`), `section` (with `start`, `end` and optional `depth`), `elevation` (with `direction`: north, south, east or west), `structural_plan` (with `level`: a formwork plan of the structure, tagged), `roof_plan` (with `level`: the model seen from above, uncut, roofs hiding what is under them), `plumbing_plan`, `electrical_plan`, `communications_plan` and `lightning_plan` (with `level`: the pipes, the conduits and devices, the structured cabling, or the lightning protection, over the architecture, tagged), `three_d`, `analytical` (a 3D view of the analytical model), `rebar` (a 3D view of the reinforcement), `legend` (all types), `drafting` (a 2D view independent of the model, showing only the text, dimensions and imported drawings placed in it; 1:10 by default), `joint_detail` (with `connection`: a steel connection in detail, 1:10), `base_plan` (with `level`: the base plates of its columns and their anchors), `steel_list` (the profiles, plates and bolts of the steel structure), `schedule` (with `category`), `panel_diagram` (with `panel`: the single-line diagram and load schedule of a distribution board; default the only board) or `sheet` (with the paper and title block of the last sheet created and the next number in its numbering, `E-01` → `E-02`; the first sheet is A3, ANSI B in imperial projects, numbered `A101`, with the first title block type; `size`, `number` and `title_block` choose them).
 
 | Parameter | Type | | Description |
 |---|---|---|---|
-| `kind` | string | required | `floor_plan`, `ceiling_plan`, `structural_plan`, `roof_plan`, `plumbing_plan`, `electrical_plan`, `communications_plan`, `lightning_plan`, `section`, `elevation`, `three_d`, `analytical`, `rebar`, `legend`, `drafting`, `schedule`, `panel_diagram` or `sheet`. |
+| `kind` | string | required | `floor_plan`, `ceiling_plan`, `structural_plan`, `roof_plan`, `plumbing_plan`, `electrical_plan`, `communications_plan`, `lightning_plan`, `section`, `elevation`, `three_d`, `analytical`, `rebar`, `legend`, `drafting`, `joint_detail`, `base_plan`, `steel_list`, `schedule`, `panel_diagram` or `sheet`. |
 | `category` | string | optional | Schedules: the category scheduled (default `wall`). |
+| `connection` | integer | optional | Connection element id, for a joint detail. |
 | `depth` | number | optional | Section depth beyond the cut line, meters (default 8). |
 | `direction` | string | optional | Elevations: `north`, `south` (default), `east` or `west`. |
 | `end` | [x, y] | optional | Sections: end of the cut line. |

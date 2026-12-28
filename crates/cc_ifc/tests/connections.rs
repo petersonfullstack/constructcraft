@@ -38,6 +38,16 @@ pub(crate) fn connections_project() -> Project {
     doc.edit("connections", |e| {
         let column_t = e.project().default_type(Category::Column).unwrap();
         let beam_t = e.project().default_type(Category::Beam).unwrap();
+        // A steel plate goes on steel: the template's column and beam are of concrete.
+        let steel = e.project().materials.iter().find(|m| m.identity.class == cc_core::MaterialClass::Metal).unwrap();
+        let steel = steel.name.clone();
+        for t in [column_t, beam_t] {
+            if let cc_core::TypeData::Column { material, profile, .. }
+            | cc_core::TypeData::Beam { material, profile, .. } = &mut e.type_mut(t).unwrap().data
+            {
+                (*material, *profile) = (steel.clone(), None);
+            }
+        }
         let ty = ElementTypeId(e.alloc_id());
         e.add_type(cc_core::connection::host_type(ty, "Connection".into()));
         let column = |x: f64| {

@@ -86,6 +86,7 @@ pub mod site;
 pub mod sketch;
 pub mod slab_rebar;
 pub mod stair;
+pub mod steel;
 pub mod steel_building;
 pub mod strip_rebar;
 pub mod structure;
@@ -156,7 +157,16 @@ pub(crate) fn triangles_of(p: &Project, id: ElementId) -> Option<Vec<[glam::DVec
 /// Add an element (doors and windows get the next free mark).
 pub(crate) fn add_element(e: &mut EditCtx, level: LevelId, type_id: ElementTypeId, kind: ElementKind) -> ElementId {
     let id = ElementId(e.alloc_id());
-    let mut element = Element {
+    let mut element = new_element(id, level, type_id, kind);
+    if matches!(element.category(), Category::Door | Category::Window) {
+        element.mark = e.project().next_mark(element.category());
+    }
+    e.add_element(element)
+}
+
+/// An element with nothing said of it but what it is.
+pub(crate) fn new_element(id: ElementId, level: LevelId, type_id: ElementTypeId, kind: ElementKind) -> Element {
+    Element {
         id,
         level,
         type_id,
@@ -170,11 +180,7 @@ pub(crate) fn add_element(e: &mut EditCtx, level: LevelId, type_id: ElementTypeI
         paints: Vec::new(),
         plugin_data: Default::default(),
         params: Default::default(),
-    };
-    if matches!(element.category(), Category::Door | Category::Window) {
-        element.mark = e.project().next_mark(element.category());
     }
-    e.add_element(element)
 }
 
 /// The fields of an enum value's single variant: `{"Wall": {...}}` gives

@@ -390,7 +390,8 @@ impl Project {
                         repairs += 1;
                     }
                 }
-                TypeData::Railing { height, post_spacing, .. } => {
+                TypeData::Railing { height, post_spacing, tubes, .. } => {
+                    repairs += tubes.repair();
                     repairs += usize::from(fix_positive(height, 1.1)) + usize::from(fix_positive(post_spacing, 1.2));
                 }
                 TypeData::Component { def, .. } => {

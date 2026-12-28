@@ -292,7 +292,7 @@ pub fn grid_style(project: &Project, e: &cc_core::Element, grid: &cc_core::Grid)
 /// the line's end) or, when the placement hides them, none. An elevation's
 /// or a section's `head` says which ends get one there and where their
 /// elbows kink.
-fn grid_line(
+pub(crate) fn grid_line(
     d: &mut Drawing2D,
     project: &Project,
     e: &cc_core::Element,

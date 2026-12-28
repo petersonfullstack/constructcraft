@@ -74,14 +74,15 @@ impl Command for ElementSet {
             if let Some(t) = type_id {
                 x.type_id = t;
             }
+            if let Some(k) = kind {
+                super::connection::forget_mark(x, &k);
+                x.kind = k;
+            }
             if let Some(m) = self.mark {
                 x.mark = m;
             }
             if let Some(c) = self.comments {
                 x.comments = c;
-            }
-            if let Some(k) = kind {
-                x.kind = k;
             }
             if let Some(v) = values {
                 x.params = v;
@@ -323,6 +324,7 @@ impl Command for ElementsSet {
             }
             for (id, kind) in kinds {
                 if let Some(x) = e.element_mut(id) {
+                    super::connection::forget_mark(x, &kind);
                     x.kind = kind;
                 }
             }

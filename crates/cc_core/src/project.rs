@@ -474,7 +474,15 @@ impl Project {
                     rules: crate::template_spec::Defaults::of(system).stair_rules,
                 },
             ),
-            (n(railing), TypeData::Railing { height: railing_height, post_spacing, material: n("tpl-mat-wood") }),
+            (
+                n(railing),
+                TypeData::Railing {
+                    height: railing_height,
+                    post_spacing,
+                    material: n("tpl-mat-wood"),
+                    tubes: Default::default(),
+                },
+            ),
         ]);
         for (key, diameter, _, _) in s.pipes {
             types.push((n(key), TypeData::pipe(diameter, n("tpl-mat-pvc"))));
@@ -779,7 +787,12 @@ impl Project {
             (
                 Category::Railing,
                 railing_key,
-                TypeData::Railing { height: railing_height, post_spacing, material: n("tpl-mat-wood") },
+                TypeData::Railing {
+                    height: railing_height,
+                    post_spacing,
+                    material: n("tpl-mat-wood"),
+                    tubes: Default::default(),
+                },
             ),
             (Category::Room, "tpl-type-room", TypeData::Room {}),
             (Category::Grid, s.grid.0, TypeData::Grid { bubble: s.grid.1, style: Default::default() }),

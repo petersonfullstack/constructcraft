@@ -2,6 +2,7 @@ use crate::beam::{BeamGeom, BeamInput, ColumnInput, resolve_beams};
 use crate::polygon;
 use crate::wall::{EndJoin, LayerGap, Opening, WallGeom, WallLine, core_through, embedded_in, resolve_join};
 use crate::{Ray, Solid};
+use cc_core::connection::MemberEnd;
 use cc_core::layer_extent::Extent;
 use cc_core::wall_profile::Chains;
 use cc_core::{Category, ElementId, ElementKind, Project, TypeData};
@@ -174,6 +175,9 @@ pub struct ModelGeometry {
     pub rebar: BTreeMap<ElementId, crate::rebar::RebarGeom>,
     /// Connections: their plates and bolts, from their members' geometry.
     pub connections: BTreeMap<ElementId, crate::connection::ConnectionGeom>,
+    /// How much a column gains at its base (less, over a splice's plate) and
+    /// at its top (more, to reach over a joint there).
+    pub column_ends: BTreeMap<ElementId, (f64, f64)>,
     /// Pipes, conduits and cable trays: their center lines and sections.
     pub segments: BTreeMap<ElementId, crate::mep::SegmentGeom>,
     /// Valves placed on their pipes.
@@ -517,11 +521,13 @@ impl ModelGeometry {
         geom.build_slabs(project);
         geom.attach_wall_tops(project);
         geom.build_beams(project);
+        geom.join_members(project);
         geom.build_foundations(project);
         geom.build_piles(project);
         geom.build_structure(project);
         geom.rebar = crate::rebar::build_rebar(project, &geom.beams, &geom.walls, &geom.foundations, &geom.piles);
         geom.build_connections(project);
+        geom.cope_beams();
         geom.build_components(project);
         geom.build_masses(project);
         geom.build_topographies(project);
@@ -655,10 +661,75 @@ impl ModelGeometry {
         }
     }
 
-    /// Connections: the plates and bolts of each from its member (after the
-    /// beams' ends are resolved), one steel solid per connection.
-    fn build_connections(&mut self, project: &Project) {
+    /// Connections: what each builds from its member (after the beams' ends
+    /// are resolved), and its members cut or stretched to it.
+    fn join_members(&mut self, project: &Project) {
         self.connections = crate::connection::build_connections(project, &self.beams);
+        for (id, z) in self.connections.values().filter_map(|g| g.raise) {
+            let Some(e) = project.element(id) else { continue };
+            let ElementKind::Column(c) = &e.kind else { continue };
+            let more = z - project.column_span(e, c).1;
+            let end = &mut self.column_ends.entry(id).or_default().1;
+            *end = end.max(more);
+        }
+        for t in self.connections.values().flat_map(|g| &g.trims) {
+            if t.end == MemberEnd::Base {
+                self.column_ends.entry(t.member).or_default().0 += t.longer;
+                continue;
+            }
+            let Some(b) = self.beams.get_mut(&t.member) else { continue };
+            let (start, end) = match t.end {
+                MemberEnd::Start => (t.longer, 0.0),
+                _ => (0.0, t.longer),
+            };
+            let s = (b.start_ext.0 - start, b.start_ext.1 - start);
+            let e = (b.end_ext.0 + end, b.end_ext.1 + end);
+            // Never turned inside out.
+            if e.0 - s.0 > 1e-3 && e.1 - s.1 > 1e-3 {
+                (b.start_ext, b.end_ext) = (s, e);
+            }
+        }
+    }
+
+    /// The body of a column from its base to its top, with what its joints
+    /// take off it or add to it.
+    pub fn column_z(&self, id: ElementId, (base, top): (f64, f64)) -> (f64, f64) {
+        let (down, up) = self.column_ends.get(&id).copied().unwrap_or_default();
+        (base - down, top + up)
+    }
+
+    /// The notches of the beams that go under another's flanges.
+    fn cope_beams(&mut self) {
+        let copes: Vec<_> = self.connections.values().flat_map(|g| g.copes.clone()).collect();
+        for c in copes {
+            let Some(b) = self.beams.get(&c.member) else { continue };
+            // Past the beam on every side but the one cut.
+            const PAST: f64 = 0.05;
+            let at_start = c.end == MemberEnd::Start;
+            let u = if at_start { b.start_ext.0.min(b.start_ext.1) } else { b.end_ext.0.max(b.end_ext.1) };
+            let sign = if at_start { 1.0 } else { -1.0 };
+            let (from, to) = (u - sign * PAST, u + sign * c.length);
+            let (z0, z1) = b.z_at(u);
+            let (lo, hi) = if c.top { (z1 - c.depth, z1 + PAST) } else { (z0 - PAST, z0 + c.depth) };
+            let dir = b.dir_at(u);
+            let block = crate::connection::Block {
+                center: b.world((from + to) / 2.0, 0.0).extend((lo + hi) / 2.0),
+                x: DVec3::new(dir.x, dir.y, 0.0),
+                y: DVec3::new(-dir.y, dir.x, 0.0),
+                size: DVec3::new((to - from).abs(), 2.0 * b.half + 2.0 * PAST, hi - lo),
+            };
+            let Some(solid) = self.solids.iter_mut().find(|s| s.element == c.member && !s.secondary) else { continue };
+            let body: Vec<Vec<DVec3>> = solid.faces.iter().map(|f| f.verts.clone()).collect();
+            // Past the operation budget the beam stays whole.
+            if let Some(rest) = crate::csg::subtract(&body, &block.faces()) {
+                solid.faces.clear();
+                solid.add_polygons(rest);
+            }
+        }
+    }
+
+    /// One steel solid per connection.
+    fn build_connections(&mut self, project: &Project) {
         for g in self.connections.values() {
             let faces = g.faces();
             if faces.is_empty() {
@@ -709,6 +780,7 @@ impl ModelGeometry {
                 (ElementKind::Column(c), TypeData::Column { .. }) => {
                     let Some(section) = project.type_section(&ty.data) else { continue };
                     let (base, top) = project.column_span(e, c);
+                    let (base, top) = self.column_z(e.id, (base, top));
                     let (outer, holes) = crate::section::column_body(&section.outline, c.position, c.rotation_deg);
                     crate::section::add_column_body(&mut s, &outer, &holes, base, top, section.curved);
                     // Exact for sections with arcs (the solid meshes them with chords).
@@ -725,12 +797,24 @@ impl ModelGeometry {
                 (ElementKind::Stair(st), TypeData::Stair { build, .. }) => {
                     let Some(g) = crate::stair_geom(project, e, st) else { continue };
                     g.add_to(build, &mut s);
+                    // A grating weighs less than its thickness says.
+                    if build.construction == cc_core::StairConstruction::Assembled && build.tread_weight > 0.0 {
+                        let deck: f64 = g.steps.iter().map(|t| polygon::area(&t.outline).abs()).sum();
+                        let steel = build.tread_weight / crate::rebar::STEEL_DENSITY;
+                        let volume = s.volume() + deck * (steel - build.tread_thickness);
+                        self.curved_volumes.insert(e.id, volume.max(0.0));
+                    }
                 }
                 (ElementKind::Ramp(r), TypeData::Ramp { thickness, .. }) => {
                     let Some(g) = crate::ramp_geom(project, e, r) else { continue };
                     g.add_to(*thickness, &mut s);
                 }
-                (ElementKind::Railing(r), TypeData::Railing { .. }) => crate::add_railing(project, e, r, &mut s),
+                (ElementKind::Railing(r), TypeData::Railing { .. }) => {
+                    crate::add_railing(project, e, r, &mut s);
+                    if let Some(volume) = crate::stair::railing_volume(project, e, r) {
+                        self.curved_volumes.insert(e.id, volume);
+                    }
+                }
                 (ElementKind::Sweep(sw), TypeData::Sweep { .. }) => {
                     let Some(mesh) = crate::profile_sweep::sweep_mesh(project, e, sw) else { continue };
                     for (face, smooth) in mesh.faces.into_iter().zip(mesh.smooth) {

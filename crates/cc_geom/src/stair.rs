@@ -1369,6 +1369,24 @@ pub fn railing_length(project: &Project, element: &cc_core::Element, railing: &c
     railing_path(project, element, railing).windows(2).map(|w| w[0].distance(w[1])).sum()
 }
 
+/// Volume of steel in a railing of tubes: its rails and posts by the wall of
+/// their tube, and its toe board. `None` for any other railing.
+pub fn railing_volume(project: &Project, element: &cc_core::Element, railing: &cc_core::Railing) -> Option<f64> {
+    let Some(TypeData::Railing { height, tubes, .. }) = project.element_type(element.type_id).map(|t| &t.data) else {
+        return None;
+    };
+    if tubes.tube <= 0.0 {
+        return None;
+    }
+    let wall = if tubes.wall > 0.0 { tubes.wall.min(tubes.tube / 2.0) } else { tubes.tube / 2.0 };
+    let ring = std::f64::consts::PI * (tubes.tube - wall) * wall;
+    let length = railing_length(project, element, railing);
+    let rails = 1.0 + f64::from(u8::from(tubes.mid_rail > 0.0));
+    let posts = railing_posts(project, element, railing).len() as f64;
+    let toe = tubes.toe_board * cc_core::TOE_BOARD * length;
+    Some(ring * (rails * length + posts * (height - tubes.tube).max(0.0)) + toe)
+}
+
 /// Add a railing's solids: a top rail its type's height above the path and
 /// posts at the path's corners and every `post_spacing` along it.
 pub fn add_railing(project: &Project, element: &cc_core::Element, railing: &cc_core::Railing, solid: &mut Solid) {
@@ -1380,13 +1398,62 @@ pub fn add_railing(project: &Project, element: &cc_core::Element, railing: &cc_c
 /// The rail and posts of a railing as closed pieces.
 pub fn railing_pieces(project: &Project, element: &cc_core::Element, railing: &cc_core::Railing) -> Pieces {
     let mut pieces = Pieces::new();
-    let Some(TypeData::Railing { height, post_spacing, .. }) = project.element_type(element.type_id).map(|t| &t.data)
-    else {
+    let Some(TypeData::Railing { height, tubes, .. }) = project.element_type(element.type_id).map(|t| &t.data) else {
         return pieces;
     };
     let s = &mut pieces;
     let path = railing_path(project, element, railing);
-    let (rail, post) = (0.05, 0.04);
+    let round = tubes.tube > 0.0;
+    let (rail, post) = if round { (tubes.tube, tubes.tube) } else { (0.05, 0.04) };
+    for (p, u, base) in railing_posts(project, element, railing) {
+        let (v, q, r) = (u.perp(), p.truncate(), post / 2.0);
+        if round {
+            let top = q.extend(p.z + height - rail / 2.0);
+            s.extend([crate::mep::cylinder(q.extend(base), top, r)]);
+            continue;
+        }
+        let outline = [q - u * r - v * r, q + u * r - v * r, q + u * r + v * r, q - u * r + v * r];
+        add_wedge(s, &outline, &[base; 4], &[p.z + height - rail; 4]);
+    }
+    for w in path.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let Some(u) = (b - a).truncate().try_normalize() else { continue };
+        if round {
+            for z in std::iter::once(*height - rail / 2.0).chain(Some(tubes.mid_rail).filter(|m| *m > 0.0)) {
+                s.extend([crate::mep::cylinder(a + DVec3::Z * z, b + DVec3::Z * z, rail / 2.0)]);
+            }
+        }
+        let sweep = |s: &mut Pieces, wide: f64, low: f64, high: f64| {
+            let v = u.perp() * (wide / 2.0);
+            let (pa, pb) = (a.truncate(), b.truncate());
+            let outline = [pa - v, pb - v, pb + v, pa + v];
+            let at = |z: f64| [a.z + z, b.z + z, b.z + z, a.z + z];
+            add_wedge(s, &outline, &at(low), &at(high));
+        };
+        if !round {
+            sweep(s, rail, height - rail, *height);
+        }
+        if tubes.toe_board > 0.0 {
+            sweep(s, cc_core::TOE_BOARD, 0.0, tubes.toe_board);
+        }
+    }
+    pieces
+}
+
+/// Where a railing's posts stand: the point of its path, the direction it
+/// runs there and the elevation of the post's foot.
+fn railing_posts(
+    project: &Project,
+    element: &cc_core::Element,
+    railing: &cc_core::Railing,
+) -> Vec<(DVec3, DVec2, f64)> {
+    let mut out: Vec<(DVec3, DVec2, f64)> = Vec::new();
+    let Some(TypeData::Railing { post_spacing, tubes, .. }) = project.element_type(element.type_id).map(|t| &t.data)
+    else {
+        return out;
+    };
+    let path = railing_path(project, element, railing);
+    let post = if tubes.tube > 0.0 { tubes.tube } else { 0.04 };
     // On a stair the path runs along the nosings, above the treads between
     // them: posts stand on the tread or landing under them.
     let steps: Vec<(Vec<DVec2>, f64)> = hosted_stair(project, railing)
@@ -1397,13 +1464,8 @@ pub fn railing_pieces(project: &Project, element: &cc_core::Element, railing: &c
         let under = |p: DVec2| steps.iter().filter(|(o, _)| polygon::contains(o, p)).map(|(_, z)| *z).reduce(f64::max);
         under(q).or_else(|| under(q + u * 1e-4)).filter(|g| *g <= z + 1e-6).unwrap_or(z)
     };
-    let post_at = |s: &mut Pieces, p: DVec3, u: DVec2| {
-        let v = u.perp();
-        let q = p.truncate();
-        let r = post / 2.0;
-        let outline = [q - u * r - v * r, q + u * r - v * r, q + u * r + v * r, q - u * r + v * r];
-        let base = ground(q, u, p.z);
-        add_wedge(s, &outline, &[base; 4], &[p.z + height - rail; 4]);
+    let post_at = |out: &mut Vec<(DVec3, DVec2, f64)>, p: DVec3, u: DVec2| {
+        out.push((p, u, ground(p.truncate(), u, p.z)));
     };
     // Posts at the start, at corners (turns in plan or changes of pitch) and
     // at most `post_spacing` apart along the path between them.
@@ -1415,25 +1477,19 @@ pub fn railing_pieces(project: &Project, element: &cc_core::Element, railing: &c
         let (a, b) = (w[0], w[1]);
         let Some(u) = (b - a).truncate().try_normalize() else { continue };
         let len = (b - a).truncate().length();
-        let v = u.perp() * (rail / 2.0);
-        let (pa, pb) = (a.truncate(), b.truncate());
-        let outline = [pa - v, pb - v, pb + v, pa + v];
-        let top = [a.z + height, b.z + height, b.z + height, a.z + height];
-        let bottom = top.map(|z| z - rail);
-        add_wedge(s, &outline, &bottom, &top);
         let corner = i > 0
             && path.get(i - 1).is_some_and(|&p| {
                 let before = (a - p).truncate().normalize_or_zero();
                 before.dot(u) < 0.94 || (slope(p, a) - slope(a, b)).abs() > 0.1
             });
         if since.is_infinite() || (corner && since > post * 2.0) {
-            post_at(s, a, u);
+            post_at(&mut out, a, u);
             since = 0.0;
         }
         let mut at = 0.0;
         while since + (len - at) >= spacing && posts < 1000 {
             at += spacing - since;
-            post_at(s, a.lerp(b, at / len), u);
+            post_at(&mut out, a.lerp(b, at / len), u);
             since = 0.0;
             posts += 1;
         }
@@ -1444,9 +1500,9 @@ pub fn railing_pieces(project: &Project, element: &cc_core::Element, railing: &c
         && since > post * 2.0
         && let Some(u) = (*b - *a).truncate().try_normalize()
     {
-        post_at(s, *b, u);
+        post_at(&mut out, *b, u);
     }
-    pieces
+    out
 }
 
 #[cfg(test)]

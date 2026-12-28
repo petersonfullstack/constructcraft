@@ -202,7 +202,7 @@ impl Command for StairCreate {
 /// Check a stair's steps: riser count and height, tread on the walking line,
 /// Blondel's step `2 × riser + tread` and the rules of its type they break
 /// (riser out of range, short tread, step out of the Blondel range, short
-/// landing). `landings` lists each landing's elevation and the places round
+/// landing). `flights` has how high each flight goes; `landings` lists each landing's elevation and the places round
 /// its edge where a post can stand under an assembled stair (where its
 /// beams reach the edge), with their plan points and whether one stands there.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -242,6 +242,9 @@ impl Command for StairCheck {
                 json!({"z": l.z, "posts": spots})
             })
             .collect();
+        let mut heights = vec![g.base];
+        heights.extend(g.landings.iter().map(|l| l.z));
+        heights.push(g.top);
         Ok(json!({
             "risers": g.risers,
             "riser": g.riser,
@@ -250,6 +253,7 @@ impl Command for StairCheck {
             "run": g.run(),
             "ok": g.check.ok(),
             "issues": issues,
+            "flights": heights.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>(),
             "landings": landings,
         }))
     }

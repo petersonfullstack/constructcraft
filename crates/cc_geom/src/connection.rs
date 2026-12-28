@@ -5,11 +5,13 @@
 //! whose member end is not framed as its kind needs, builds nothing and
 //! carries a [`ConnectionWarning`].
 
-use crate::{BeamEnd, BeamGeom, Solid};
-use cc_core::connection::{Connection, ConnectionKind, ConnectionParams, MemberEnd};
-use cc_core::{Category, Element, ElementId, ElementKind, Project};
+use crate::{BeamGeom, Solid};
+use cc_core::connection::{Connection, ConnectionKind, MemberEnd};
+use cc_core::{Category, ElementId, ElementKind, Project};
 use glam::{DVec2, DVec3};
 use std::collections::BTreeMap;
+
+pub use crate::joint::{COPE_GAP, Cope, Trim, Web, web_of};
 
 /// End and fin plate bolts are the plate's thickness plus this (nut and head), meters.
 pub const BOLT_EXTRA: f64 = 0.02;
@@ -56,6 +58,62 @@ impl Block {
     }
 }
 
+/// A plate of any outline: its corners are `x` and `y` from `origin`, its
+/// thickness half to each side of their plane.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Prism {
+    pub origin: DVec3,
+    pub x: DVec3,
+    pub y: DVec3,
+    pub outline: Vec<DVec2>,
+    pub thickness: f64,
+}
+
+impl Prism {
+    pub fn z(&self) -> DVec3 {
+        self.x.cross(self.y)
+    }
+
+    pub fn area(&self) -> f64 {
+        crate::polygon::area(&self.outline).abs()
+    }
+
+    pub fn volume(&self) -> f64 {
+        self.area() * self.thickness
+    }
+
+    /// A corner, on the face toward `z` (`side` 1), the other (-1) or between them (0).
+    pub fn corner(&self, q: DVec2, side: f64) -> DVec3 {
+        self.origin + self.x * q.x + self.y * q.y + self.z() * (side * self.thickness / 2.0)
+    }
+
+    /// Its sides, the longer first.
+    pub fn size(&self) -> (f64, f64) {
+        let lo = self.outline.iter().fold(DVec2::INFINITY, |m, q| m.min(*q));
+        let hi = self.outline.iter().fold(DVec2::NEG_INFINITY, |m, q| m.max(*q));
+        let d = hi - lo;
+        (d.max_element(), d.min_element())
+    }
+
+    /// Its faces, wound outward.
+    pub fn faces(&self) -> Vec<Vec<DVec3>> {
+        let ring = crate::polygon::ccw(&self.outline);
+        if ring.len() < 3 {
+            return Vec::new();
+        }
+        let mut faces: Vec<Vec<DVec3>> = Vec::new();
+        for t in crate::polygon::triangulate_with_holes(&ring, &[]) {
+            faces.push(t.iter().map(|q| self.corner(*q, 1.0)).collect());
+            faces.push(t.iter().rev().map(|q| self.corner(*q, -1.0)).collect());
+        }
+        for (i, a) in ring.iter().enumerate() {
+            let b = ring[(i + 1) % ring.len()];
+            faces.push(vec![self.corner(*a, -1.0), self.corner(b, -1.0), self.corner(b, 1.0), self.corner(*a, 1.0)]);
+        }
+        faces
+    }
+}
+
 /// A cylinder from `a` to `b`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rod {
@@ -68,25 +126,233 @@ impl Rod {
     pub fn length(&self) -> f64 {
         self.a.distance(self.b)
     }
+
+    /// The faces of a hexagonal bar as wide across its flats (a head or a nut).
+    fn hexagon(&self) -> Vec<Vec<DVec3>> {
+        let Some(axis) = (self.b - self.a).try_normalize() else { return Vec::new() };
+        let (x, y) = axis.any_orthonormal_pair();
+        let r = self.diameter / 3f64.sqrt();
+        let ring = |c: DVec3| -> Vec<DVec3> {
+            (0..6)
+                .map(|i| DVec2::from_angle(f64::from(i) * std::f64::consts::FRAC_PI_3) * r)
+                .map(|q| c + x * q.x + y * q.y)
+                .collect()
+        };
+        let (low, high) = (ring(self.a), ring(self.b));
+        let mut faces: Vec<Vec<DVec3>> = vec![low.iter().rev().copied().collect(), high.clone()];
+        for i in 0..6 {
+            let j = (i + 1) % 6;
+            faces.push(vec![low[i], low[j], high[j], high[i]]);
+        }
+        faces
+    }
 }
 
-/// A bolt (or anchor bolt) and its washers.
+/// A bolt (or anchor bolt), its washers, its head and nuts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bolt {
     pub shank: Rod,
     pub washers: Vec<Rod>,
+    pub nuts: Vec<Rod>,
+    /// Thickness of what it holds together.
+    pub grip: f64,
+    /// Put in the field, not in the shop.
+    pub field: bool,
+    /// Of `grip`, what is not the connection's own: the web or the flange it is bolted to.
+    pub support: f64,
+    /// Another connection's bolt goes through the same hole and counts for both.
+    pub shared: bool,
 }
 
-/// A plate: one box, or several for a bent plate (a hanger's base and sides).
+impl Bolt {
+    /// A bare one.
+    pub(crate) fn plain(shank: Rod, grip: f64) -> Bolt {
+        Bolt { shank, washers: Vec::new(), nuts: Vec::new(), grip, field: true, support: 0.0, shared: false }
+    }
+}
+
+/// A hole through a plate: a point on its axis and the axis.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hole {
+    pub at: DVec3,
+    pub axis: DVec3,
+    pub diameter: f64,
+}
+
+/// What a plate is in its connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Part {
+    Base,
+    End,
+    Fin,
+    Angle,
+    FlangeTop,
+    FlangeBottom,
+    /// On a splice's web.
+    Web,
+    /// Between two columns.
+    Cap,
+    Gusset,
+    HaunchWeb,
+    HaunchFlange,
+    Stiffener,
+    Hanger,
+}
+
+impl Part {
+    pub fn code(self) -> &'static str {
+        match self {
+            Part::Base => "base",
+            Part::End => "end",
+            Part::Fin => "fin",
+            Part::Angle => "angle",
+            Part::FlangeTop => "flange_top",
+            Part::FlangeBottom => "flange_bottom",
+            Part::Web => "web",
+            Part::Cap => "cap",
+            Part::Gusset => "gusset",
+            Part::HaunchWeb => "haunch_web",
+            Part::HaunchFlange => "haunch_flange",
+            Part::Stiffener => "stiffener",
+            Part::Hanger => "hanger",
+        }
+    }
+}
+
+/// A plate: one box, or several for a bent plate or an angle (a hanger's
+/// base and sides, an angle's legs), or a cut outline.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plate {
+    pub part: Part,
     pub blocks: Vec<Block>,
+    pub prisms: Vec<Prism>,
+    pub holes: Vec<Hole>,
+    /// Another connection has the same plate, and it counts there.
+    pub shared: bool,
 }
 
 impl Plate {
-    pub fn volume(&self) -> f64 {
-        self.blocks.iter().map(Block::volume).sum()
+    pub(crate) fn flat(part: Part, block: Block, holes: Vec<Hole>) -> Plate {
+        Plate { part, blocks: vec![block], prisms: Vec::new(), holes, shared: false }
     }
+
+    pub(crate) fn shaped(part: Part, prism: Prism, holes: Vec<Hole>) -> Plate {
+        Plate { part, blocks: Vec::new(), prisms: vec![prism], holes, shared: false }
+    }
+
+    /// The faces its holes go through, as outlines in the plate's plane with
+    /// the holes in them, and its thickness.
+    pub fn drilled(&self) -> Vec<(Vec<DVec2>, Vec<DVec2>, f64)> {
+        let mut out = Vec::new();
+        let mut face = |origin: DVec3, x: DVec3, y: DVec3, ring: Vec<DVec2>, t: f64| {
+            let normal = x.cross(y);
+            let flat = |p: DVec3| DVec2::new((p - origin).dot(x), (p - origin).dot(y));
+            let holes: Vec<DVec2> = self
+                .holes
+                .iter()
+                .filter(|h| h.axis.dot(normal).abs() > 0.999)
+                .map(|h| flat(h.at))
+                .filter(|q| crate::polygon::contains(&ring, *q))
+                .collect();
+            if !holes.is_empty() {
+                out.push((ring, holes, t));
+            }
+        };
+        for b in &self.blocks {
+            let (w, l) = (b.size.x / 2.0, b.size.y / 2.0);
+            let ring = [(-w, -l), (w, -l), (w, l), (-w, l)].map(|(a, b)| DVec2::new(a, b)).to_vec();
+            face(b.center, b.x, b.y, ring, b.size.z);
+        }
+        for p in &self.prisms {
+            face(p.origin, p.x, p.y, p.outline.clone(), p.thickness);
+        }
+        out
+    }
+
+    pub fn volume(&self) -> f64 {
+        self.blocks.iter().map(Block::volume).sum::<f64>() + self.prisms.iter().map(Prism::volume).sum::<f64>()
+    }
+
+    /// Whether it is cut to an outline that is no rectangle.
+    pub fn is_shaped(&self) -> bool {
+        !self.prisms.is_empty() && self.part != Part::HaunchFlange
+    }
+
+    /// Thickness, width and length as it is ordered: of a flat plate its
+    /// sides, of a cut one those of the rectangle round it, of an angle or a
+    /// bent plate its legs' (the width) and its own.
+    pub fn sizes(&self) -> (f64, f64, f64) {
+        if let (Part::HaunchFlange, Some(p)) = (self.part, self.prisms.first())
+            && let [a, b, _, _] = p.outline[..]
+        {
+            // Seen from its side: as long as it is along its slope.
+            let u = (b - a).normalize_or_zero();
+            let along: Vec<f64> = p.outline.iter().map(|q| q.dot(u)).collect();
+            let (lo, hi) = along.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(*v), h.max(*v)));
+            return (p.area() / a.distance(b).max(1e-9), p.thickness, hi - lo);
+        }
+        if let Some(p) = self.prisms.first() {
+            let (long, short) = p.size();
+            return (p.thickness, short, long);
+        }
+        let Some(b) = self.blocks.first() else { return (0.0, 0.0, 0.0) };
+        let t = b.size.z;
+        if self.part == Part::Angle {
+            // The first leg runs `x` across the angle, `y` along it.
+            return (t, b.size.x, b.size.y);
+        }
+        (t, b.size.x.min(b.size.y), b.size.x.max(b.size.y))
+    }
+
+    pub fn faces(&self) -> Vec<Vec<DVec3>> {
+        self.blocks.iter().flat_map(Block::faces).chain(self.prisms.iter().flat_map(Prism::faces)).collect()
+    }
+}
+
+/// How a weld is made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum WeldKind {
+    Fillet,
+    /// Through the whole thickness.
+    Penetration,
+    /// A fillet no one has sized.
+    Unsized,
+}
+
+impl WeldKind {
+    pub fn code(self) -> &'static str {
+        match self {
+            WeldKind::Fillet => "fillet",
+            WeldKind::Penetration => "penetration",
+            WeldKind::Unsized => "unsized",
+        }
+    }
+}
+
+/// What a weld joins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum WeldAt {
+    Web,
+    Flange,
+    /// A plate to the support.
+    Support,
+    Stiffener,
+    Haunch,
+}
+
+/// A weld: its leg, its length (along one side of the plate), whether it is
+/// on both sides and made in the field, and a point on it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Weld {
+    pub what: WeldAt,
+    pub kind: WeldKind,
+    pub leg: f64,
+    pub length: f64,
+    pub both: bool,
+    pub field: bool,
+    pub at: DVec3,
+    /// Of a plate another connection has too, and counted there.
+    pub shared: bool,
 }
 
 /// Why a connection built nothing.
@@ -96,6 +362,24 @@ pub enum ConnectionWarning {
     MissingMember,
     /// Its member end does not take this kind (or the member's section fails).
     Unsuitable,
+    /// Its plates or bolts have no room on the members.
+    DoesNotFit,
+    /// The member comes out of square on what it meets.
+    Skewed,
+    /// The member is not level.
+    Sloped,
+    /// There is no other member to join.
+    NoPartner,
+    /// The two members it joins are not alike.
+    DoesNotMatch,
+    /// What its member comes to is not of steel.
+    NotSteel,
+    /// The face it would lie on is not flat.
+    NotFlat,
+    /// The section has its web on one side (a channel), and this kind asks for flanges on both.
+    OneSided,
+    /// The column ends under it.
+    TooShort,
 }
 
 impl ConnectionWarning {
@@ -103,6 +387,15 @@ impl ConnectionWarning {
         match self {
             ConnectionWarning::MissingMember => "missing_member",
             ConnectionWarning::Unsuitable => "unsuitable",
+            ConnectionWarning::DoesNotFit => "does_not_fit",
+            ConnectionWarning::Skewed => "skewed",
+            ConnectionWarning::Sloped => "sloped",
+            ConnectionWarning::NoPartner => "no_partner",
+            ConnectionWarning::DoesNotMatch => "does_not_match",
+            ConnectionWarning::NotSteel => "not_steel",
+            ConnectionWarning::NotFlat => "not_flat",
+            ConnectionWarning::OneSided => "one_sided",
+            ConnectionWarning::TooShort => "too_short",
         }
     }
 }
@@ -112,16 +405,43 @@ impl ConnectionWarning {
 pub struct ConnectionGeom {
     pub element: ElementId,
     pub member: ElementId,
+    pub end: MemberEnd,
     pub kind: ConnectionKind,
     pub plates: Vec<Plate>,
     pub bolts: Vec<Bolt>,
+    pub welds: Vec<Weld>,
     pub bolt_diameter: f64,
+    /// What its members lose at the ends it joins.
+    pub trims: Vec<Trim>,
+    pub copes: Vec<Cope>,
+    /// A column made longer at its top to reach over the joint: up to this elevation.
+    pub raise: Option<(ElementId, f64)>,
+    /// Whether its member comes between the flanges of its column, to the web.
+    pub recessed: bool,
+    /// Whether it lacks what goes over the beam, for its column ends there.
+    pub short: bool,
+    /// The columns and beams its member comes to there.
+    pub supports: Vec<ElementId>,
+    /// The other member it joins, by which end of it.
+    pub partner: Option<(ElementId, MemberEnd)>,
+    /// Where it is, the direction into its member and one across it.
+    pub seat: Option<(DVec3, DVec3, DVec3)>,
     pub warning: Option<ConnectionWarning>,
 }
 
 impl ConnectionGeom {
+    /// Its plates but for those counted in another connection.
+    pub fn own_plates(&self) -> impl Iterator<Item = &Plate> {
+        self.plates.iter().filter(|p| !p.shared)
+    }
+
+    /// Its bolts but for those counted in another connection.
+    pub fn own_bolts(&self) -> impl Iterator<Item = &Bolt> {
+        self.bolts.iter().filter(|b| !b.shared)
+    }
+
     pub fn plate_volume(&self) -> f64 {
-        self.plates.iter().map(Plate::volume).sum()
+        self.own_plates().map(Plate::volume).sum()
     }
 
     /// Kilograms of steel in the plates.
@@ -130,42 +450,23 @@ impl ConnectionGeom {
     }
 
     pub fn bolt_count(&self) -> usize {
-        self.bolts.len()
+        self.own_bolts().count()
     }
 
-    /// The length of one bolt (they are alike); 0 with none.
+    /// The length of its longest bolt; 0 with none.
     pub fn bolt_length(&self) -> f64 {
-        self.bolts.first().map_or(0.0, |b| b.shank.length())
+        self.bolts.iter().map(|b| b.shank.length()).fold(0.0, f64::max)
     }
 
-    /// The faces of every part.
+    /// The faces of every part that no other connection has.
     pub fn faces(&self) -> Vec<Vec<DVec3>> {
-        let blocks = self.plates.iter().flat_map(|p| &p.blocks).flat_map(Block::faces);
+        let plates = self.own_plates().flat_map(Plate::faces);
         let rods = self
-            .bolts
-            .iter()
+            .own_bolts()
             .flat_map(|b| std::iter::once(&b.shank).chain(&b.washers))
             .flat_map(|r| crate::mep::cylinder(r.a, r.b, r.diameter / 2.0));
-        blocks.chain(rods).collect()
-    }
-}
-
-/// How the end `end` of a beam is framed (`None` for a column's base).
-pub fn beam_end_join(g: &BeamGeom, end: MemberEnd) -> Option<BeamEnd> {
-    match end {
-        MemberEnd::Start => Some(g.start),
-        MemberEnd::End => Some(g.end),
-        MemberEnd::Base => None,
-    }
-}
-
-/// Whether a beam end framed as `joined` takes a connection of `kind`.
-pub fn suits(kind: ConnectionKind, joined: BeamEnd) -> bool {
-    match kind {
-        ConnectionKind::EndPlate | ConnectionKind::TimberBolts => matches!(joined, BeamEnd::Column(_)),
-        ConnectionKind::FinPlate => matches!(joined, BeamEnd::Column(_) | BeamEnd::Beam),
-        ConnectionKind::Hanger => joined == BeamEnd::Beam,
-        ConnectionKind::BasePlate => false,
+        let nuts = self.own_bolts().flat_map(|b| &b.nuts).flat_map(Rod::hexagon);
+        plates.chain(rods).chain(nuts).collect()
     }
 }
 
@@ -182,230 +483,6 @@ pub fn solid(project: &Project, element: ElementId) -> Solid {
     }
 }
 
-/// `n` positions spread evenly over `[-half, half]` (the middle for one).
-fn spread(n: u32, half: f64) -> Vec<f64> {
-    match n {
-        0 => Vec::new(),
-        1 => vec![0.0],
-        _ => (0..n).map(|i| -half + 2.0 * half * f64::from(i) / f64::from(n - 1)).collect(),
-    }
-}
-
-/// `n` positions `spacing` apart, centered on 0.
-fn centered(n: u32, spacing: f64) -> Vec<f64> {
-    (0..n).map(|i| (f64::from(i) - f64::from(n.saturating_sub(1)) / 2.0) * spacing).collect()
-}
-
-fn flat(v: DVec2) -> DVec3 {
-    DVec3::new(v.x, v.y, 0.0)
-}
-
-/// A column's base: the center of its section's box at the base, the
-/// section's axes in plan and the box's size.
-struct ColumnFrame {
-    base: DVec3,
-    x: DVec3,
-    y: DVec3,
-    size: DVec2,
-}
-
-fn column_frame(project: &Project, member: &Element, col: &cc_core::Column) -> Option<ColumnFrame> {
-    let ty = project.element_type(member.type_id)?;
-    let section = project.type_section(&ty.data)?;
-    let (lo, hi) = section.outline.bbox();
-    let turn = if col.rotation_deg.is_finite() { col.rotation_deg.to_radians() } else { 0.0 };
-    let rot = DVec2::from_angle(turn);
-    let center = col.position + rot.rotate((lo + hi) * 0.5);
-    let (base, _) = project.column_span(member, col);
-    let frame = ColumnFrame { base: center.extend(base), x: flat(rot), y: flat(rot.perp()), size: hi - lo };
-    (frame.base.is_finite() && frame.size.is_finite()).then_some(frame)
-}
-
-/// A beam's end face: the point on the axis there, the plan direction out
-/// of the beam through it, the beam's left, the section's bottom and top
-/// elevations at the face, the half width and how the end is framed.
-struct EndFrame {
-    face: DVec2,
-    out: DVec2,
-    side: DVec2,
-    bottom: f64,
-    top: f64,
-    half: f64,
-    /// The section's thickness across the beam at mid-height (a web's, else the width).
-    web: f64,
-    joined: BeamEnd,
-}
-
-/// The material width of `section` along the horizontal line at height `y`.
-fn width_at(section: &cc_core::structural_profile::SectionOutline, y: f64) -> f64 {
-    let mut xs: Vec<f64> = Vec::new();
-    for ring in std::iter::once(&section.outer).chain(&section.holes) {
-        for (i, a) in ring.iter().enumerate() {
-            let Some(b) = ring.get((i + 1) % ring.len()) else { continue };
-            if (a.y <= y) != (b.y <= y) {
-                xs.push(a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x));
-            }
-        }
-    }
-    xs.sort_by(f64::total_cmp);
-    xs.as_chunks::<2>().0.iter().map(|[a, b]| b - a).sum()
-}
-
-impl EndFrame {
-    fn height(&self) -> f64 {
-        self.top - self.bottom
-    }
-
-    /// The face's point at mid-height.
-    fn middle(&self) -> DVec3 {
-        self.face.extend((self.bottom + self.top) * 0.5)
-    }
-}
-
-fn end_frame(g: &BeamGeom, end: MemberEnd) -> Option<EndFrame> {
-    // Along an arc beam the frame is the tangent's at the end.
-    let (u, sign) = match end {
-        MemberEnd::Start => ((g.start_ext.0 + g.start_ext.1) * 0.5, -1.0),
-        MemberEnd::End => ((g.end_ext.0 + g.end_ext.1) * 0.5, 1.0),
-        MemberEnd::Base => return None,
-    };
-    let dir = g.dir_at(u);
-    let out = dir * sign;
-    let (bottom, top) = g.z_at(u);
-    let joined = beam_end_join(g, end)?;
-    let (lo, hi) = g.section.bbox();
-    let web = width_at(&g.section, (lo.y + hi.y) * 0.5 + 1e-7);
-    let web = if web.is_finite() && web > 0.0 { web } else { 2.0 * g.half };
-    Some(EndFrame { face: g.world(u, 0.0), out, side: dir.perp(), bottom, top, half: g.half, web, joined })
-}
-
-type Parts = (Vec<Plate>, Vec<Bolt>);
-
-fn base_plate(f: &ColumnFrame, p: &ConnectionParams) -> Parts {
-    let w = if p.width > 0.0 { p.width } else { f.size.x + 2.0 * p.edge };
-    let l = if p.length > 0.0 { p.length } else { f.size.y + 2.0 * p.edge };
-    let t = p.thickness;
-    let plate = Block { center: f.base - DVec3::Z * (t / 2.0), x: f.x, y: f.y, size: DVec3::new(w, l, t) };
-    let mut bolts = Vec::new();
-    for y in spread(p.rows, (l / 2.0 - p.edge).max(0.0)) {
-        for x in spread(p.columns, (w / 2.0 - p.edge).max(0.0)) {
-            let top = f.base + f.x * x + f.y * y;
-            let shank = Rod { a: top, b: top - DVec3::Z * (t + p.anchor_length), diameter: p.bolt_diameter };
-            bolts.push(Bolt { shank, washers: Vec::new() });
-        }
-    }
-    (vec![Plate { blocks: vec![plate] }], bolts)
-}
-
-fn end_plate(f: &EndFrame, p: &ConnectionParams) -> Parts {
-    let (out, side) = (flat(f.out), flat(f.side));
-    let w = if p.width > 0.0 { p.width } else { 2.0 * f.half + 2.0 * p.edge };
-    let l = if p.length > 0.0 { p.length } else { f.height() + 2.0 * p.edge };
-    let t = p.thickness;
-    let center = f.middle() + out * (t / 2.0);
-    let plate = Block { center, x: side, y: DVec3::Z, size: DVec3::new(w, l, t) };
-    let half_bolt = (t + BOLT_EXTRA) / 2.0;
-    let mut bolts = Vec::new();
-    for z in spread(p.rows, (l / 2.0 - p.edge).max(0.0)) {
-        for x in spread(p.columns, (w / 2.0 - p.edge).max(0.0)) {
-            let at = center + side * x + DVec3::Z * z;
-            let shank = Rod { a: at - out * half_bolt, b: at + out * half_bolt, diameter: p.bolt_diameter };
-            bolts.push(Bolt { shank, washers: Vec::new() });
-        }
-    }
-    (vec![Plate { blocks: vec![plate] }], bolts)
-}
-
-fn fin_plate(f: &EndFrame, p: &ConnectionParams) -> Parts {
-    let (inward, side) = (-flat(f.out), flat(f.side));
-    let len = if p.length > 0.0 { p.length } else { 2.0 * p.edge + f64::from(p.columns.saturating_sub(1)) * p.spacing };
-    let h = if p.width > 0.0 { p.width } else { FIN_HEIGHT * f.height() };
-    let t = p.thickness;
-    // Beside the web, on the beam's left.
-    let mid = f.middle() + side * (f.web / 2.0 + t / 2.0);
-    let plate = Block { center: mid + inward * (len / 2.0), x: inward, y: DVec3::Z, size: DVec3::new(len, h, t) };
-    let half_bolt = (t + BOLT_EXTRA) / 2.0;
-    let mut bolts = Vec::new();
-    for i in 0..p.columns {
-        let u = p.edge + f64::from(i) * p.spacing;
-        for z in centered(p.rows, p.spacing) {
-            let at = mid + inward * u + DVec3::Z * z;
-            let shank = Rod { a: at - side * half_bolt, b: at + side * half_bolt, diameter: p.bolt_diameter };
-            bolts.push(Bolt { shank, washers: Vec::new() });
-        }
-    }
-    (vec![Plate { blocks: vec![plate] }], bolts)
-}
-
-fn timber_bolts(f: &EndFrame, p: &ConnectionParams) -> Parts {
-    let (inward, side) = (-flat(f.out), flat(f.side));
-    let tw = p.thickness;
-    let washer = WASHER_RATIO * p.bolt_diameter;
-    let mut bolts = Vec::new();
-    for i in 0..p.columns {
-        let u = p.edge + f64::from(i) * p.spacing;
-        for z in centered(p.rows, p.spacing) {
-            let at = f.middle() + inward * u + DVec3::Z * z;
-            let reach = f.half + tw;
-            let shank = Rod { a: at - side * reach, b: at + side * reach, diameter: p.bolt_diameter };
-            let washers = [1.0, -1.0]
-                .map(|s| Rod { a: at + side * (s * f.half), b: at + side * (s * reach), diameter: washer })
-                .to_vec();
-            bolts.push(Bolt { shank, washers });
-        }
-    }
-    (Vec::new(), bolts)
-}
-
-fn hanger(f: &EndFrame, p: &ConnectionParams) -> Parts {
-    let (inward, side) = (-flat(f.out), flat(f.side));
-    let t = p.thickness;
-    let len = if p.length > 0.0 { p.length } else { p.edge };
-    let inner = if p.width > 0.0 { p.width } else { 2.0 * f.half };
-    let side_h = HANGER_SIDE * f.height();
-    let mid = flat(f.face) + inward * (len / 2.0);
-    // The base under the beam across the inside width; the sides from the
-    // base's bottom up, beside it (no overlap).
-    let mut blocks = vec![Block {
-        center: mid + DVec3::Z * (f.bottom - t / 2.0),
-        x: inward,
-        y: side,
-        size: DVec3::new(len, inner, t),
-    }];
-    for s in [-1.0, 1.0] {
-        blocks.push(Block {
-            center: mid + side * (s * (inner + t) / 2.0) + DVec3::Z * (f.bottom - t + (side_h + t) / 2.0),
-            x: inward,
-            y: DVec3::Z,
-            size: DVec3::new(len, side_h + t, t),
-        });
-    }
-    let reach = inner / 2.0 + t + BOLT_EXTRA / 2.0;
-    let mut bolts = Vec::new();
-    for z in spread(p.rows, side_h * 0.25) {
-        for u in spread(p.columns, len * 0.25) {
-            let at = mid + inward * u + DVec3::Z * (f.bottom + side_h / 2.0 + z);
-            let shank = Rod { a: at - side * reach, b: at + side * reach, diameter: p.bolt_diameter };
-            bolts.push(Bolt { shank, washers: Vec::new() });
-        }
-    }
-    (vec![Plate { blocks }], bolts)
-}
-
-/// The parts of a beam end connection, `None` when the end does not suit it.
-fn beam_parts(kind: ConnectionKind, f: &EndFrame, p: &ConnectionParams) -> Option<Parts> {
-    if !suits(kind, f.joined) {
-        return None;
-    }
-    match kind {
-        ConnectionKind::EndPlate => Some(end_plate(f, p)),
-        ConnectionKind::FinPlate => Some(fin_plate(f, p)),
-        ConnectionKind::TimberBolts => Some(timber_bolts(f, p)),
-        ConnectionKind::Hanger => Some(hanger(f, p)),
-        ConnectionKind::BasePlate => None,
-    }
-}
-
 /// Connection `id` as `c` and its member make it.
 pub fn connection_geom(
     project: &Project,
@@ -413,45 +490,61 @@ pub fn connection_geom(
     id: ElementId,
     c: &Connection,
 ) -> ConnectionGeom {
+    // Hostile values (a file not yet repaired) build with the kind's defaults.
+    let mut params = c.params;
+    params.reset_out_of_range(c.kind);
     let mut g = ConnectionGeom {
         element: id,
         member: c.member,
+        end: c.end,
         kind: c.kind,
         plates: Vec::new(),
         bolts: Vec::new(),
-        bolt_diameter: c.params.bolt_diameter,
+        welds: Vec::new(),
+        bolt_diameter: params.bolt_diameter,
+        trims: Vec::new(),
+        copes: Vec::new(),
+        raise: None,
+        recessed: false,
+        short: false,
+        supports: Vec::new(),
+        partner: None,
+        seat: None,
         warning: None,
     };
     let Some(member) = project.element(c.member) else {
         g.warning = Some(ConnectionWarning::MissingMember);
         return g;
     };
-    // Hostile values (a file not yet repaired) build with the kind's defaults.
-    let mut params = c.params;
-    params.reset_out_of_range(c.kind);
-    let p = &params;
-    g.bolt_diameter = p.bolt_diameter;
-    let built = match &member.kind {
-        ElementKind::Column(col) if c.kind.at_column() && c.end == MemberEnd::Base => {
-            column_frame(project, member, col).map(|f| base_plate(&f, p))
-        }
-        ElementKind::Beam(_) if !c.kind.at_column() => {
-            beams.get(&c.member).and_then(|b| end_frame(b, c.end)).and_then(|f| beam_parts(c.kind, &f, p))
-        }
-        _ => None,
+    let suits = match &member.kind {
+        ElementKind::Column(_) => c.kind.at_column(),
+        ElementKind::Beam(_) => !c.kind.at_column(),
+        _ => false,
     };
-    match built.filter(finite) {
-        Some((plates, bolts)) => (g.plates, g.bolts) = (plates, bolts),
-        None => g.warning = Some(ConnectionWarning::Unsuitable),
+    let built = if suits {
+        crate::joint::build(project, beams, member, c.end, c.kind, &params)
+    } else {
+        Err(ConnectionWarning::Unsuitable)
+    };
+    match built.and_then(|p| if finite(&p) { Ok(p) } else { Err(ConnectionWarning::Unsuitable) }) {
+        Ok(p) => {
+            (g.plates, g.bolts, g.welds) = (p.plates, p.bolts, p.welds);
+            (g.trims, g.copes, g.partner, g.seat) = (p.trims, p.copes, p.partner, p.seat);
+            (g.supports, g.raise, g.recessed, g.short) = (p.supports, p.raise, p.recessed, p.short);
+        }
+        Err(why) => g.warning = Some(why),
     }
     g
 }
 
 /// Whether every point and size of the parts is a finite number.
-fn finite((plates, bolts): &Parts) -> bool {
+fn finite(p: &crate::joint::Parts) -> bool {
     let block = |b: &Block| b.center.is_finite() && b.x.is_finite() && b.y.is_finite() && b.size.is_finite();
+    let prism = |b: &Prism| b.origin.is_finite() && b.x.is_finite() && b.outline.iter().all(|q| q.is_finite());
     let rod = |r: &Rod| r.a.is_finite() && r.b.is_finite() && r.diameter.is_finite();
-    plates.iter().flat_map(|p| &p.blocks).all(block) && bolts.iter().all(|b| rod(&b.shank) && b.washers.iter().all(rod))
+    p.plates.iter().all(|p| p.blocks.iter().all(block) && p.prisms.iter().all(prism))
+        && p.bolts.iter().all(|b| rod(&b.shank) && b.washers.iter().chain(&b.nuts).all(rod))
+        && p.trims.iter().all(|t| t.longer.is_finite())
 }
 
 /// Every connection of the project, from the resolved beams.
@@ -459,20 +552,24 @@ pub fn build_connections(
     project: &Project,
     beams: &BTreeMap<ElementId, BeamGeom>,
 ) -> BTreeMap<ElementId, ConnectionGeom> {
-    project
+    let mut all: BTreeMap<ElementId, ConnectionGeom> = project
         .elements
         .values()
         .filter_map(|e| match &e.kind {
             ElementKind::Connection(c) => Some((e.id, connection_geom(project, beams, e.id, c))),
             _ => None,
         })
-        .collect()
+        .collect();
+    crate::joint::share(&mut all);
+    all
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ModelGeometry;
+    use crate::{BeamEnd, joint::width_at};
+    use cc_core::connection::ConnectionParams;
     use cc_core::{
         Beam, ColumnSection, Document, EditCtx, Element, ElementType, ElementTypeId, LevelId, SectionShape, TypeData,
         WallTop,
@@ -644,8 +741,15 @@ mod tests {
     #[test]
     fn an_end_plate_follows_a_turned_beam() {
         let mut s = site();
-        s.column(DVec2::ZERO);
-        s.column(DVec2::new(3.0, 4.0));
+        for at in [DVec2::ZERO, DVec2::new(3.0, 4.0)] {
+            let c = s.column(at);
+            s.doc.edit("turn", |e| {
+                if let ElementKind::Column(c) = &mut e.element_mut(c).unwrap().kind {
+                    // Its wider side, 0.30, to the beam: the plate's bolts are on it.
+                    c.rotation_deg = DVec2::new(3.0, 4.0).to_angle().to_degrees() + 90.0;
+                }
+            });
+        }
         let beam = s.beam(DVec2::ZERO, DVec2::new(3.0, 4.0));
         let id = s.connect(beam, MemberEnd::End, ConnectionKind::EndPlate, |_| {});
         let (g, model) = s.geom(id);

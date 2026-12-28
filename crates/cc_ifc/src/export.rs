@@ -1227,6 +1227,8 @@ impl<'a> Exporter<'a> {
         let data = &project.element_type(e.type_id)?.data;
         let TypeData::Column { section, .. } = data else { return None };
         let (base, top) = project.column_span(e, c);
+        // Over the plate of its splice, when it stands on one.
+        let (base, top) = self.geom.column_z(e.id, (base, top));
         let turn = if c.rotation_deg.is_finite() { c.rotation_deg.to_radians() } else { 0.0 };
         let length = Quantity::Length(top - base);
         let (items, volume, brep) = match self.type_profile(e.type_id) {
@@ -1286,20 +1288,24 @@ impl<'a> Exporter<'a> {
                     let rect = section.as_ref().is_none_or(is_box);
                     let level = g.slope.abs() < 1e-12;
                     let arc = g.arc.is_some();
+                    // Notched for another beam's flanges: its body as it is cut.
+                    let coped = self.geom.connections.values().flat_map(|j| &j.copes).any(|c| c.member == e.id);
                     // A straight level profile square at both ends: the section swept along the axis.
                     let swept = match &section {
-                        Some(outline) if level && !rect && !arc && g.is_square() => {
+                        Some(outline) if level && !rect && !arc && !coped && g.is_square() => {
                             self.type_profile(e.type_id).map(|profile| (profile, outline.bbox()))
                         }
                         _ => None,
                     };
-                    let brep = swept.is_none() && (!level || !rect);
+                    let brep = swept.is_none() && (!level || !rect || coped);
                     // A swept profile is written exact; other bodies as their chords run.
                     let volume = match swept {
                         Some(_) => section_area(project, &ty.data) * (g.end_ext.0 - g.start_ext.0),
                         None => g.volume(),
                     };
-                    let items = if let Some((profile, (lo, hi))) = swept {
+                    let items = if coped {
+                        self.cut_body(e.id, level_z)
+                    } else if let Some((profile, (lo, hi))) = swept {
                         // The body puts the box's middle on the axis and its bottom at the bottom.
                         let start = g.world(g.start_ext.0, -(lo.x + hi.x) * 0.5);
                         let z = g.z_range.0 - lo.y - level_z;
@@ -1950,8 +1956,9 @@ impl<'a> Exporter<'a> {
             self.register(e, assembly);
             let style = self.material_style(material.as_deref().unwrap_or("Steel"));
             let mut parts = Vec::new();
-            for (i, plate) in g.plates.iter().enumerate() {
-                let items: Vec<Id> = plate.blocks.iter().map(|b| self.block_solid(b, level_z)).collect();
+            for (i, plate) in g.own_plates().enumerate() {
+                let mut items: Vec<Id> = plate.blocks.iter().map(|b| self.block_solid(b, level_z)).collect();
+                items.extend(plate.prisms.iter().map(|b| self.prism_solid(b, level_z)));
                 for &item in &items {
                     self.styled(item, style);
                 }
@@ -1977,9 +1984,10 @@ impl<'a> Exporter<'a> {
             }
             let (name, predefined) =
                 if g.kind == ConnectionKind::BasePlate { (ANCHOR_BOLT, "ANCHORBOLT") } else { (BOLT, "BOLT") };
-            for (i, bolt) in g.bolts.iter().enumerate() {
+            for (i, bolt) in g.own_bolts().enumerate() {
                 let items: Vec<Id> = std::iter::once(&bolt.shank)
                     .chain(&bolt.washers)
+                    .chain(&bolt.nuts)
                     .filter_map(|r| self.rod_solid(r, level_z))
                     .collect();
                 if items.is_empty() {
@@ -2038,6 +2046,14 @@ impl<'a> Exporter<'a> {
         let origin = b.center - z * (b.size.z / 2.0) - DVec3::Z * level_z;
         let position = self.placement3(Frame { origin, x: b.x, z });
         self.w.add("IFCEXTRUDEDAREASOLID", args![profile, position, self.dir_z, b.size.z])
+    }
+
+    /// A cut plate as its outline extruded through its thickness.
+    fn prism_solid(&mut self, b: &cc_geom::connection::Prism, level_z: f64) -> Id {
+        let z = b.z();
+        let origin = b.origin - z * (b.thickness / 2.0) - DVec3::Z * level_z;
+        let position = self.placement3(Frame { origin, x: b.x, z });
+        self.extrude_polygon(&b.outline, position, self.dir_z, b.thickness)
     }
 
     /// A bolt or washer as a circle extruded along it (`None` when it has no length).

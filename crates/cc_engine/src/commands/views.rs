@@ -7,6 +7,7 @@ use crate::refs::{self, Point, Ref, ScaleArg, point, positive};
 use crate::registry::{Command, CommandKind};
 use crate::session::Session;
 use crate::t;
+use cc_core::connection::SteelDrawing;
 use cc_core::{
     CameraState, CropSettings, Direction, Project, RenderSettings, ShadingSettings, SheetSize, View, ViewCategory,
     ViewId, ViewKind, Viewport,
@@ -29,7 +30,10 @@ pub(crate) fn view_out(s: &Session, id: ViewId) -> Value {
 /// the lightning protection, over the architecture, tagged), `three_d`, `analytical` (a 3D
 /// view of the analytical model), `rebar` (a 3D view of the reinforcement), `legend` (all types),
 /// `drafting` (a 2D view independent of the model, showing only the text,
-/// dimensions and imported drawings placed in it; 1:10 by default), `schedule` (with `category`), `panel_diagram` (with `panel`: the
+/// dimensions and imported drawings placed in it; 1:10 by default),
+/// `joint_detail` (with `connection`: a steel connection in detail, 1:10),
+/// `base_plan` (with `level`: the base plates of its columns and their anchors),
+/// `steel_list` (the profiles, plates and bolts of the steel structure), `schedule` (with `category`), `panel_diagram` (with `panel`: the
 /// single-line diagram and load schedule of a distribution board; default
 /// the only board) or `sheet` (with the paper and title block of the last sheet created and
 /// the next number in its numbering, `E-01` → `E-02`; the first sheet is A3, ANSI B in
@@ -39,7 +43,8 @@ pub(crate) fn view_out(s: &Session, id: ViewId) -> Value {
 #[serde(deny_unknown_fields)]
 pub struct ViewCreate {
     /// `floor_plan`, `ceiling_plan`, `structural_plan`, `roof_plan`, `plumbing_plan`, `electrical_plan`,
-    /// `communications_plan`, `lightning_plan`, `section`, `elevation`, `three_d`, `analytical`, `rebar`, `legend`, `drafting`, `schedule`, `panel_diagram` or `sheet`.
+    /// `communications_plan`, `lightning_plan`, `section`, `elevation`, `three_d`, `analytical`, `rebar`, `legend`, `drafting`, `joint_detail`,
+    /// `base_plan`, `steel_list`, `schedule`, `panel_diagram` or `sheet`.
     pub kind: String,
     /// View name (default: by kind).
     #[serde(default)]
@@ -66,6 +71,9 @@ pub struct ViewCreate {
     /// or an imperial label like `"1/4\" = 1'-0\""` (48).
     #[serde(default)]
     pub scale: Option<ScaleArg>,
+    /// Connection element id, for a joint detail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<u64>,
     /// Distribution board element id, for a panel diagram.
     #[serde(default)]
     pub panel: Option<u64>,
@@ -264,7 +272,29 @@ impl Command for ViewCreate {
             }
             "drafting" => {
                 let n = count(p, ViewCategory::Drafting) + 1;
-                (t!("default-drafting-name", "n" => n), 10, ViewKind::Drafting {}, t!("tx-new-view"))
+                (t!("default-drafting-name", "n" => n), 10, ViewKind::Drafting { steel: None }, t!("tx-new-view"))
+            }
+            "joint_detail" => {
+                let Some(raw) = self.connection else {
+                    return Err(EngineError::invalid("a joint detail needs its connection"));
+                };
+                let id = refs::element(p, raw)?;
+                if p.element(id).map(|e| e.category()) != Some(cc_core::Category::Connection) {
+                    return Err(EngineError::invalid(format!("element {raw} is not a connection")));
+                }
+                let (p, geom) = s.project_and_geometry();
+                let (name, what) = super::steel::joint_detail(p, geom, id);
+                (name, 10, ViewKind::Drafting { steel: Some(what) }, t!("tx-new-view"))
+            }
+            "base_plan" => {
+                let level = refs::level_or_first(p, self.level.as_ref())?;
+                let name = t!("default-bases-name", "level" => p.level_name(level));
+                let steel = Some(SteelDrawing::Bases { level });
+                (name, 50, ViewKind::Drafting { steel }, t!("tx-new-view"))
+            }
+            "steel_list" => {
+                let steel = Some(SteelDrawing::Materials {});
+                (t!("default-steel-list-name"), 1, ViewKind::Drafting { steel }, t!("tx-new-view"))
             }
             "schedule" => {
                 let category = refs::category(self.category.as_deref().unwrap_or("wall"))?;

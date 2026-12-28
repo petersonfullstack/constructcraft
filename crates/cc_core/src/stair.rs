@@ -411,6 +411,14 @@ pub struct StairBuild {
     pub landing_beams: LandingBeams,
     /// Side of the square posts under the landings of an assembled stair.
     pub post_width: f64,
+    /// What its treads and landings weigh, kg/m², when they are no solid
+    /// plate (a grating); 0: as thick as they are.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub tread_weight: f64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 impl Default for StairBuild {
@@ -425,6 +433,7 @@ impl Default for StairBuild {
             closed_risers: false,
             landing_beams: LandingBeams::Cross,
             post_width: 0.08,
+            tread_weight: 0.0,
         }
     }
 }
@@ -441,10 +450,14 @@ impl StairBuild {
             (&mut self.tread_thickness, d.tread_thickness),
             (&mut self.post_width, d.post_width),
         ] {
-            if !v.is_finite() || *v < 0.005 || *v > 2.0 {
+            if !v.is_finite() || *v < 0.002 || *v > 2.0 {
                 *v = default;
                 n += 1;
             }
+        }
+        if !self.tread_weight.is_finite() || !(0.0..=1000.0).contains(&self.tread_weight) {
+            self.tread_weight = 0.0;
+            n += 1;
         }
         n
     }

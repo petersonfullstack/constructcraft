@@ -438,6 +438,41 @@ pub struct TypeInfo {
     pub params: crate::parameter::ParamValues,
 }
 
+/// A railing of steel tubes: the tube of its rails and posts, the height of
+/// its middle rail and that of its toe board, a plate [`TOE_BOARD`] thick.
+/// Each 0 when it has none; without a `tube` its rail and posts are square bars.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RailingTubes {
+    /// Outer diameter, meters.
+    pub tube: f64,
+    /// Thickness of its wall.
+    pub wall: f64,
+    pub mid_rail: f64,
+    pub toe_board: f64,
+}
+
+/// Thickness of a railing's toe board, meters.
+pub const TOE_BOARD: f64 = 0.00475;
+
+impl RailingTubes {
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Sizes out of range back to none; returns how many changed.
+    pub fn repair(&mut self) -> usize {
+        let mut n = 0;
+        for v in [&mut self.tube, &mut self.wall, &mut self.mid_rail, &mut self.toe_board] {
+            if !v.is_finite() || *v < 0.0 || *v > 3.0 {
+                *v = 0.0;
+                n += 1;
+            }
+        }
+        n
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 // A project holds few types, so the size of the component variant does not
 // matter; boxing its definition would only add indirection.
@@ -701,6 +736,9 @@ pub enum TypeData {
         height: f64,
         post_spacing: f64,
         material: String,
+        /// Made of steel tubes, with a middle rail and a toe board.
+        #[serde(default, skip_serializing_if = "RailingTubes::is_none")]
+        tubes: RailingTubes,
     },
     /// Parametric component: `component` names the definition shared by its
     /// types; the parameter values in `def` are this type's.

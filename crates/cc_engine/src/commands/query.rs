@@ -671,7 +671,12 @@ pub(crate) fn element_json(s: &mut Session, id: ElementId) -> Option<Value> {
     if let Some(finishes) = room_finishes {
         derived.insert("finishes".into(), finishes);
     }
-    if let Some(g) = geom.masses.get(&id).cloned() {
+    let mass = geom.masses.get(&id).cloned();
+    let (p, shown) = s.project_and_geometry();
+    if let Some(c) = shown.connections.get(&id) {
+        super::connection::measured(p, shown, c, &mut derived);
+    }
+    if let Some(g) = mass {
         derived.insert("volume".into(), json!(g.volume));
         derived.insert("floor_area".into(), json!(g.floor_area()));
         derived.insert("floors".into(), json!(super::mass::floors_json(s.project(), &g)));

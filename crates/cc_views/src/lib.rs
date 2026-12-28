@@ -47,6 +47,7 @@ mod shadow;
 pub mod shaping;
 mod sheet;
 pub mod sheet_fields;
+pub mod steel;
 pub mod sun_path;
 pub mod tag;
 pub mod text_fonts;
@@ -56,6 +57,7 @@ pub mod view_tags;
 
 pub use annotate::{
     DimensionLayout, HIGHLIGHT_ONLY, dimension_layout, dimension_type, draw_dimension, draw_marks, grid_style,
+    section_label,
 };
 pub use component_view::{ComponentView, ComponentViewKind, ViewConnector, ViewDimension, component_view};
 pub use drawing::{
@@ -320,8 +322,9 @@ pub fn generate_temporary(
             axonometric(project, &cc_geom::section_box::shown(geom, section_box.as_ref()), camera, look)
         }
         ViewKind::Legend { types } => legend(project, types, view.scale),
-        // No model geometry: only what the view owns, added below.
-        ViewKind::Drafting { .. } => Drawing2D::default(),
+        // Only what the view owns, added below, over the steel drawing it follows.
+        ViewKind::Drafting { steel: None } => Drawing2D::default(),
+        ViewKind::Drafting { steel: Some(what) } => steel::drawing(project, geom, view, what, label),
         ViewKind::Diagram { panel } => diagram::panel_diagram(project, geom, *panel, view.scale, label),
         // A schedule draws as a table, for sheets: the elements its phase shows.
         ViewKind::Schedule { .. } => schedule_on_sheet(project, geom, view, schedule::Split::default(), label, note)?,

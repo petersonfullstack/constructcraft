@@ -2345,6 +2345,13 @@ mod tests {
         };
         let conn = doc.edit("t", |e| {
             let column_t = e.project().default_type(Category::Column).unwrap();
+            // A steel plate goes on steel: the template's column and beam are of concrete.
+            let steel =
+                e.project().materials.iter().find(|m| m.identity.class == cc_core::MaterialClass::Metal).unwrap();
+            let steel = steel.name.clone();
+            if let cc_core::TypeData::Column { material, profile, .. } = &mut e.type_mut(column_t).unwrap().data {
+                (*material, *profile) = (steel, None);
+            }
             let ty = cc_core::ElementTypeId(e.alloc_id());
             e.add_type(cc_core::connection::host_type(ty, "Connection".into()));
             let col = ElementId(e.alloc_id());
