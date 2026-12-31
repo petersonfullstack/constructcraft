@@ -9,7 +9,7 @@ use crate::registry::{Command, CommandKind};
 use crate::session::Session;
 use crate::t;
 use cc_core::{BarFace, Category, ElementId, ElementKind, Placement, Project, Rebar, RebarLayout, wall_bars};
-use glam::DVec2;
+use glam::{DVec2, DVec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -18,11 +18,13 @@ use serde_json::{Value, json};
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct PlacedSet {
-    /// The beam, column, floor or foundation slab the bars are in.
+    /// The beam, column, floor or foundation slab the bars are in; for `drawn`, also a footing, a
+    /// cap, a wall, a pile, a stair or a ramp.
     pub host: u64,
     /// `top` or `bottom` (bars along a beam), `perimeter` (a column's vertical bars), `sides`
     /// (a beam's skin bars), `stirrups`, `girders` (the diagonals of lattice girders along a
-    /// beam, `spacing` being their pitch), `slab_top` or `slab_bottom` (straight bars of a slab).
+    /// beam, `spacing` being their pitch), `slab_top` or `slab_bottom` (straight bars of a slab),
+    /// or `drawn` (the lines of `bars`).
     pub layout: String,
     /// Bar type id or name (default: the type nearest `diameter`).
     #[serde(default, rename = "type")]
@@ -69,6 +71,13 @@ pub struct PlacedSet {
     /// slab).
     #[serde(default)]
     pub region: Option<Vec<[f64; 2]>>,
+    /// Slabs: the bars fill `region` even past the edge of the slab, both ends of each bent by
+    /// `edge_hook` (default false).
+    #[serde(default)]
+    pub past_edge: Option<bool>,
+    /// `drawn`: the line of each bar, model meters; closed when its last point is its first.
+    #[serde(default)]
+    pub bars: Option<Vec<Vec<[f64; 3]>>>,
     /// Slabs: the direction of the bars, degrees from the plan's X axis (default 0).
     #[serde(default)]
     pub angle: Option<f64>,
@@ -148,7 +157,43 @@ fn middle(p: &Project, id: ElementId) -> DVec2 {
 }
 
 impl PlacedSet {
+    /// The bars of `drawn`, from where their host stands.
+    fn drawn(&self, p: &Project) -> Result<(ElementId, cc_core::ElementTypeId, Rebar)> {
+        let id = refs::element(p, self.host)?;
+        let host = p.element(id).and_then(|e| p.rebar_anchor(e));
+        let Some((at, turn)) = host else {
+            return Err(EngineError::invalid(format!("`drawn` bars do not go in element {}", self.host)));
+        };
+        let back = DVec2::from_angle(-turn);
+        let bars = self.bars.iter().flatten().map(|b| {
+            b.iter()
+                .map(|q| {
+                    let v = DVec3::from_array(*q) - at;
+                    back.rotate(v.truncate()).extend(v.z)
+                })
+                .collect()
+        });
+        let layout = RebarLayout::Drawn { bars: bars.collect(), spacing: self.spacing.unwrap_or(0.0) };
+        let type_id = match &self.type_ref {
+            Some(r) => refs::type_of(p, Category::Rebar, Some(r))?,
+            None => bar_type(p, finite(self.diameter.unwrap_or(0.01), "diameter")?)?,
+        };
+        let cover = finite(self.cover.unwrap_or(p.defaults().rebar[0]), "cover")?.max(0.0);
+        let set =
+            Rebar { partition: super::rebar::partition_arg(self.partition.as_deref())?, ..Rebar::new(id, layout, cover) };
+        if !set.is_valid() {
+            return Err(EngineError::invalid(format!("the `bars` of a set in element {} cannot be used", self.host)));
+        }
+        Ok((id, type_id, set))
+    }
+
     fn kind(&self, p: &Project) -> Result<(ElementId, cc_core::ElementTypeId, Rebar)> {
+        if self.layout == "drawn" {
+            return self.drawn(p);
+        }
+        if self.bars.is_some() {
+            return Err(EngineError::invalid("`bars` goes with the layout `drawn`"));
+        }
         let (id, host) = host(p, self.host)?;
         let count = self.count.unwrap_or(if host == Host::Column { 4 } else { 2 });
         let count = self.across.as_ref().map_or(count, |a| a.len() as u32);
@@ -213,6 +258,7 @@ impl PlacedSet {
             layer: self.layer.unwrap_or(0),
             across: self.across.clone().unwrap_or_default(),
             region: self.region.iter().flatten().map(|q| DVec2::new(q[0], q[1]) - from).collect(),
+            past_edge: self.past_edge.unwrap_or(false) && self.region.is_some(),
         };
         if host != Host::Beam && (self.legs.is_some() || self.layer.is_some() || self.across.is_some()) {
             return Err(EngineError::invalid("`legs`, `layer` and `across` go with the bars of a beam"));

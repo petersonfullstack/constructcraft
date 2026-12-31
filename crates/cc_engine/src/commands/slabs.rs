@@ -207,6 +207,9 @@ impl Command for SlabList {
             let rows = formwork::by_length(all.into_iter());
             rows.into_iter().map(|(l, n)| json!({"length": l, "count": n})).collect()
         };
+        let axes = |all: &[(glam::DVec2, glam::DVec2)]| -> Vec<[f64; 4]> {
+            all.iter().map(|(a, b)| [a.x, a.y, b.x, b.y]).collect()
+        };
         let rows: Vec<Value> = slabs
             .iter()
             .map(|(e, r)| {
@@ -224,6 +227,8 @@ impl Command for SlabList {
                     "panels": lengths(r.panels.iter().map(|(a, b, _)| r.long(*a, *b)).collect()),
                     "deck": if r.system.kind == SlabKind::SteelDeck { r.area } else { 0.0 },
                     "drawn": r.drawn,
+                    // The axes of its ribs in plan, each from end to end.
+                    "ribs": axes(&r.joists), "cross": axes(&r.cross),
                 })
             })
             .collect();

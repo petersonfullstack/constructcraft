@@ -179,3 +179,49 @@ fn lattice_girders_stand_along_a_beam() {
     let bad = s.execute("rebar_place", json!({"sets": [{"host": b, "layout": "girders", "spacing": 0.2}]}));
     assert!(bad.is_err());
 }
+
+#[test]
+fn bars_of_a_slab_go_on_into_the_next() {
+    let mut s = Session::default();
+    let slab = |s: &mut Session, x: f64| {
+        let made = run(s, "floor_create", json!({"boundary": [[x, 0.0], [x + 4.0, 0.0], [x + 4.0, 5.0], [x, 5.0]]}));
+        made["id"].as_u64().unwrap()
+    };
+    let (a, _b) = (slab(&mut s, 0.0), slab(&mut s, 4.0));
+    let set = |past: bool| {
+        json!([{"host": a, "layout": "slab_top", "diameter": 0.008, "spacing": 0.2, "past_edge": past, "edge_hook": 0.06,
+                "region": [[3.0, 1.0], [5.0, 1.0], [5.0, 3.0], [3.0, 3.0]]}])
+    };
+    let whole = place(&mut s, set(true));
+    let whole = bars(&mut s, whole[0]);
+    assert_eq!(whole.len(), 10);
+    assert!((whole[0].length() - 2.12).abs() < 1e-6, "{}", whole[0].length());
+    let short = place(&mut s, set(false));
+    assert!(bars(&mut s, short[0]).iter().all(|b| b.points.iter().all(|p| p.x < 4.0)));
+}
+
+#[test]
+fn bars_are_drawn_point_by_point_in_a_footing() {
+    let mut s = Session::default();
+    let pad = run(&mut s, "footing_create", json!({"position": [2.0, 1.0], "rotation": 30.0}));
+    let pad = pad["id"].as_u64().unwrap();
+    let line = [[1.5, 1.0, -0.6], [1.5, 1.0, -0.8], [2.5, 1.0, -0.8], [2.5, 1.0, -0.6]];
+    let ring = [[1.5, 0.5, -0.4], [2.5, 0.5, -0.4], [2.5, 1.5, -0.4], [1.5, 1.5, -0.4], [1.5, 0.5, -0.4]];
+    let ids = place(
+        &mut s,
+        json!([{"host": pad, "layout": "drawn", "diameter": 0.0125, "spacing": 0.15, "bars": [line]},
+               {"host": pad, "layout": "drawn", "diameter": 0.008, "bars": [ring]}]),
+    );
+    let bar = bars(&mut s, ids[0]);
+    assert!((bar[0].length() - 1.4).abs() < 1e-9 && !bar[0].closed);
+    for (p, q) in bar[0].points.iter().zip(line) {
+        assert!((p.x - q[0]).abs() < 1e-9 && (p.y - q[1]).abs() < 1e-9 && (p.z - q[2]).abs() < 1e-9, "{p} {q:?}");
+    }
+    let loops = bars(&mut s, ids[1]);
+    assert!(loops[0].closed && (loops[0].length() - 4.0).abs() < 1e-9);
+    // They go with it.
+    run(&mut s, "elements_move", json!({"ids": [pad], "delta": [1.0, 0.0]}));
+    assert!((bars(&mut s, ids[0])[0].points[0].x - 2.5).abs() < 1e-9);
+    let wrong = json!({"sets": [{"host": pad, "layout": "drawn", "diameter": 0.01, "bars": [[[0.0, 0.0, 0.0]]]}]});
+    assert!(s.execute("rebar_place", wrong).is_err());
+}

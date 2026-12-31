@@ -361,6 +361,7 @@ pub fn build_rebar(
         let Some(host) = project.element(r.host) else { continue };
         let ds = stirrup.get(&r.host).copied().unwrap_or(0.0);
         let bars = match &host.kind {
+            _ if r.layout.drawn() => drawn_bars(project, host, r),
             ElementKind::Beam(_) => {
                 let Some(g) = beams.get(&r.host) else { continue };
                 let Some(TypeData::Beam { height, .. }) = project.element_type(host.type_id).map(|t| &t.data) else {
@@ -943,6 +944,16 @@ fn shaped_bar(points: &[DVec3], z: f64) -> Option<Bar> {
     (points.len() >= 2).then_some(Bar::new(points, closed))
 }
 
+/// The bars drawn point by point in `host`, where it stands.
+fn drawn_bars(project: &Project, host: &cc_core::Element, r: &Rebar) -> Vec<Bar> {
+    let (RebarLayout::Drawn { bars, .. }, Some((at, turn))) = (&r.layout, project.rebar_anchor(host)) else {
+        return Vec::new();
+    };
+    let way = DVec2::from_angle(turn);
+    let placed = |p: &DVec3| at + way.rotate(p.truncate()).extend(p.z);
+    bars.iter().filter_map(|b| shaped_bar(&b.iter().map(placed).collect::<Vec<_>>(), 0.0)).collect()
+}
+
 /// How many bars go in each layer: `count` bars `d` thick across a width of
 /// `across` between the outermost bar centers. Bars that do not fit side by
 /// side at the least clear distance go in further layers, the last of
@@ -1260,7 +1271,8 @@ fn beam_bars(
         | RebarLayout::CapSides { .. }
         | RebarLayout::PileLongitudinal { .. }
         | RebarLayout::PileSpiral { .. }
-        | RebarLayout::PileTies { .. } => Vec::new(),
+        | RebarLayout::PileTies { .. }
+        | RebarLayout::Drawn { .. } => Vec::new(),
         RebarLayout::Stirrups { spacing, hooks } => {
             let inset = cover + d / 2.0;
             let (v, z0, z1) = ((g.half - inset).max(0.0), inset, (height - inset).max(inset));
@@ -1529,7 +1541,8 @@ fn column_bars(
         | RebarLayout::CapSides { .. }
         | RebarLayout::PileLongitudinal { .. }
         | RebarLayout::PileSpiral { .. }
-        | RebarLayout::PileTies { .. } => Vec::new(),
+        | RebarLayout::PileTies { .. }
+        | RebarLayout::Drawn { .. } => Vec::new(),
         RebarLayout::Stirrups { spacing, hooks } => {
             let inset = r.cover + d / 2.0;
             let hooks = hooks.and_then(|h| LoopHooks::of(&h, d));

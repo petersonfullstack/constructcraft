@@ -373,14 +373,16 @@ fn level_bars(slab: &Slab, r: &Rebar, d: f64, other: f64) -> Vec<Bar> {
             };
             // A positive hook turns towards the middle of the slab: down from a top bar.
             let leg = if top { -hook } else { hook };
+            let past = r.placement.as_ref().is_some_and(|p| p.past_edge);
             for (index, off) in lines.into_iter().enumerate() {
                 let origin = middle + across * off;
                 let mut whole = region.stretches(origin, dir);
                 if let Some(within) = &within {
-                    whole = common(&whole, &within.stretches(origin, dir));
+                    let part = within.stretches(origin, dir);
+                    whole = if past { part } else { common(&whole, &part) };
                 }
                 for s in whole {
-                    let legs = (if s.edge.0 { leg } else { 0.0 }, if s.edge.1 { leg } else { 0.0 });
+                    let legs = (if s.edge.0 || past { leg } else { 0.0 }, if s.edge.1 || past { leg } else { 0.0 });
                     straight(&mut bars, origin + dir * s.from, origin + dir * s.to, z, index, legs);
                 }
             }

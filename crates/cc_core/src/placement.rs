@@ -31,6 +31,15 @@ pub struct Placement {
     /// the slab's box (empty: the whole slab).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub region: Vec<DVec2>,
+    /// Slabs: the bars fill the region even past the edge of the slab (over
+    /// a beam into the next slab), each of their ends bent by the layout's
+    /// hook.
+    #[serde(default, skip_serializing_if = "is_not")]
+    pub past_edge: bool,
+}
+
+fn is_not(v: &bool) -> bool {
+    !*v
 }
 
 fn no_legs(legs: &[f64; 2]) -> bool {

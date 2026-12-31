@@ -1964,6 +1964,16 @@ pub enum RebarLayout {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hooks: Option<StirrupHooks>,
     },
+    /// Bars drawn point by point, each closed when its ends meet, for hosts
+    /// no other layout fits (footings, stairs, walls that hold the ground).
+    /// The points are from the host's own place and turn with it (see
+    /// [`crate::Project::rebar_anchor`]). `spacing` is how far apart they
+    /// are, for their tags (0: not told).
+    Drawn {
+        bars: Vec<Vec<DVec3>>,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        spacing: f64,
+    },
 }
 
 /// Limits of the reinforcement of pile caps and piles.
@@ -2041,7 +2051,13 @@ impl RebarLayout {
                 | RebarLayout::CapSides { .. }
                 | RebarLayout::PileSpiral { .. }
                 | RebarLayout::PileTies { .. }
+                | RebarLayout::Drawn { .. }
         )
+    }
+
+    /// Whether the bars are drawn point by point: any host takes them.
+    pub fn drawn(&self) -> bool {
+        matches!(self, RebarLayout::Drawn { .. })
     }
 
     /// Whether the set is one of a pile cap's own (bottom, top or side bars).
@@ -2181,6 +2197,7 @@ impl RebarLayout {
             }
             RebarLayout::CapTop { spacing, bend } => spaced(*spacing) && bend_ok(*bend),
             RebarLayout::CapSides { spacing, hooks } => spaced(*spacing) && hooks.is_none_or(|h| h.is_valid()),
+            RebarLayout::Drawn { bars, spacing } => spacing.is_finite() && *spacing >= 0.0 && bars_are_valid(bars),
             RebarLayout::PileLongitudinal { count, spacing, length, projection } => {
                 *count <= pile_bars::MAX_AROUND
                     && spacing.is_finite()
@@ -2649,6 +2666,17 @@ fn texts_fit(partition: &str, bar_mark: Option<&str>) -> bool {
     fits(partition) && bar_mark.is_none_or(fits)
 }
 
+/// Whether bars drawn point by point are usable (see [`ShapedRebar::is_valid`]).
+fn bars_are_valid(bars: &[Vec<DVec3>]) -> bool {
+    (1..=ShapedRebar::MAX_BARS).contains(&bars.len())
+        && bars.iter().map(Vec::len).sum::<usize>() <= ShapedRebar::MAX_TOTAL_POINTS
+        && bars.iter().all(|b| {
+            (2..=ShapedRebar::MAX_POINTS).contains(&b.len())
+                && b.iter().all(|p| p.is_finite())
+                && b.windows(2).any(|w| w[0].distance(w[1]) > 1e-6)
+        })
+}
+
 impl ShapedRebar {
     /// At most this many bars in one element (the ties of a tank wall are
     /// a set of over a thousand).
@@ -2667,14 +2695,7 @@ impl ShapedRebar {
     /// with two to [`Self::MAX_POINTS`] finite points and some length, and
     /// no more than [`Self::MAX_TOTAL_POINTS`] points in all.
     pub fn is_valid(&self) -> bool {
-        (1..=Self::MAX_BARS).contains(&self.bars.len())
-            && self.bars.iter().map(Vec::len).sum::<usize>() <= Self::MAX_TOTAL_POINTS
-            && self.bars.iter().all(|b| {
-                (2..=Self::MAX_POINTS).contains(&b.len())
-                    && b.iter().all(|p| p.is_finite())
-                    && b.windows(2).any(|w| w[0].distance(w[1]) > 1e-6)
-            })
-            && texts_fit(&self.partition, self.bar_mark.as_deref())
+        bars_are_valid(&self.bars) && texts_fit(&self.partition, self.bar_mark.as_deref())
     }
 }
 

@@ -2799,6 +2799,7 @@ fn rebar_role(layout: &cc_core::RebarLayout) -> String {
         cc_core::RebarLayout::PileLongitudinal { .. } => t!("bars-perimeter"),
         cc_core::RebarLayout::PileSpiral { .. } => t!("bars-pile-spiral"),
         cc_core::RebarLayout::PileTies { .. } => t!("bars-stirrups"),
+        cc_core::RebarLayout::Drawn { .. } => t!("bars-bottom"),
     }
 }
 

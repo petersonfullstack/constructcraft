@@ -1619,8 +1619,12 @@ impl Project {
     /// Whether set `r` has a host that takes its layout: wall bars in walls
     /// (not spline ones), slab bars in floors and foundation slabs, strip bars
     /// in strip footings, a cap's bars (and stirrups) in pile caps, pile bars
-    /// in piles, the other layouts in beams and columns.
+    /// in piles, the other layouts in beams and columns; bars drawn point by
+    /// point in any of them, and in stairs and ramps.
     pub fn rebar_host_fits(&self, r: &crate::Rebar) -> bool {
+        if r.layout.drawn() {
+            return self.element(r.host).and_then(|h| self.rebar_anchor(h)).is_some();
+        }
         self.element(r.host).is_some_and(|h| match &h.kind {
             ElementKind::Wall(w) => r.layout.in_wall() && w.spline.is_none(),
             ElementKind::Floor(_) => r.layout.in_slab(),
@@ -1639,6 +1643,37 @@ impl Project {
             }
             _ => false,
         })
+    }
+
+    /// Where the bars drawn point by point in `host` are kept from: a point
+    /// of it, and the direction (radians) their x runs along. They move and
+    /// turn with it. `None` for what holds no bars.
+    pub fn rebar_anchor(&self, host: &Element) -> Option<(glam::DVec3, f64)> {
+        let level = self.level_elevation(host.level);
+        let middle = |points: &[DVec2]| {
+            let lo = points.iter().fold(DVec2::INFINITY, |m, q| m.min(*q));
+            let hi = points.iter().fold(DVec2::NEG_INFINITY, |m, q| m.max(*q));
+            (lo + hi) * 0.5
+        };
+        let along = |a: DVec2, b: DVec2| (b - a).y.atan2((b - a).x);
+        let (at, z, turn) = match &host.kind {
+            ElementKind::Floor(f) => (middle(&f.boundary), f.height_offset, 0.0),
+            ElementKind::Foundation(f) => match &f.shape {
+                crate::FoundationShape::Slab { boundary } => (middle(boundary), f.top_offset, 0.0),
+                crate::FoundationShape::Pad { position, rotation_deg } => {
+                    (*position, f.top_offset, rotation_deg.to_radians())
+                }
+                crate::FoundationShape::Strip { start, end, .. } => (*start, f.top_offset, along(*start, *end)),
+            },
+            ElementKind::Beam(b) => (b.start, b.top_offset, along(b.start, b.end)),
+            ElementKind::Column(c) => (c.position, c.base_offset, c.rotation_deg.to_radians()),
+            ElementKind::Wall(w) => (w.start, w.base_offset, along(w.start, w.end)),
+            ElementKind::Pile(p) => (p.position, 0.0, p.rotation_deg.to_radians()),
+            ElementKind::Stair(s) => (s.start, s.base_offset, s.direction_deg.to_radians()),
+            ElementKind::Ramp(s) => (s.start, s.base_offset, s.direction_deg.to_radians()),
+            _ => return None,
+        };
+        (at.is_finite() && turn.is_finite()).then(|| (at.extend(level + z), turn))
     }
 
     /// The bar tags of reinforcement set `set`.
