@@ -310,7 +310,7 @@ fn drawings_say_what_is_not_checked() {
 #[test]
 fn a_connection_that_was_checked_says_so_till_it_changes() {
     let mut s = Session::default();
-    let (_columns, beam) = portal(&mut s);
+    let (columns, beam) = portal(&mut s);
     let one = run(&mut s, "connections_create", json!({"kind": "clip_angle", "members": [beam], "params": {"rows": 3}}));
     let made = ids(&one["created"]);
     let views = ids(&run(&mut s, "steel_drawings_create", json!({"what": ["joints"]}))["views"]);
@@ -323,6 +323,13 @@ fn a_connection_that_was_checked_says_so_till_it_changes() {
     assert_eq!(r["changed"], made.len());
     assert!(says(&mut s, &yes) && !says(&mut s, &no) && says(&mut s, "Vd = 81"));
     assert_eq!(run(&mut s, "connections_checked", json!({"joints": found}))["changed"], 0);
+    // Another column under it, and then other sizes.
+    let light = kind(&mut s, "column", "HP", "HP310x79 (H)");
+    run(&mut s, "elements_set_type", json!({"ids": columns, "type": light}));
+    assert!(says(&mut s, &no) && !says(&mut s, &yes));
+    let back = kind(&mut s, "column", "HP", "HP310x93 (H)");
+    run(&mut s, "elements_set_type", json!({"ids": columns, "type": back}));
+    assert!(says(&mut s, &yes) && !says(&mut s, &no));
     for id in &made {
         run(&mut s, "element_set", json!({"id": id, "params": {"params": {"rows": 2}}}));
     }

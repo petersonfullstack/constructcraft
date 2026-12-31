@@ -156,7 +156,7 @@ pub struct JointFound {
 /// Say of connections, by the program that worked out their strength, the
 /// forces they were checked with and whether they take them: their drawings
 /// show the forces and no longer say that they are not checked, until their
-/// sizes, their steel or their member change. Returns how many `changed`.
+/// sizes, their steel or the profiles they join change. Returns how many `changed`.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConnectionsChecked {
@@ -167,7 +167,7 @@ impl Command for ConnectionsChecked {
     const NAME: &'static str = "connections_checked";
     const KIND: CommandKind = CommandKind::Edit;
     fn run(self, s: &mut Session) -> Result<Value> {
-        let p = s.project();
+        let (p, geom) = s.project_and_geometry();
         let mut new = Vec::new();
         for j in &self.joints {
             let id = ElementId(j.id);
@@ -177,7 +177,7 @@ impl Command for ConnectionsChecked {
             let mut c = c.clone();
             let tenth = |v: f64| (v * 10.0).round() / 10.0;
             c.spec.forces = Some(JointForces { n: tenth(j.n), v: tenth(j.v), m: tenth(j.m) });
-            c.spec.checked = if j.passes { c.print(&steel::member_profile(p, &c)) } else { String::new() };
+            c.spec.checked = if j.passes { c.print(&steel::joined_profiles(p, geom, id, &c)) } else { String::new() };
             c.spec.check().map_err(EngineError::invalid)?;
             if p.element(id).is_some_and(|e| !matches!(&e.kind, ElementKind::Connection(o) if o.spec == c.spec)) {
                 new.push((id, c));

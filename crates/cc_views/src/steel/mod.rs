@@ -76,15 +76,24 @@ pub fn stands_for(project: &Project, geom: &ModelGeometry, id: ElementId, mark: 
     marks.iter().find(|(_, m)| *m == mark).map_or(id, |(id, _)| *id)
 }
 
-/// The profile of the member of a connection, as it is named.
-pub fn member_profile(project: &Project, c: &Connection) -> String {
-    let now = project.element(c.member).and_then(|e| project.element_type(e.type_id));
+/// The profile of a member, as it is named.
+fn profile_of(project: &Project, id: ElementId) -> String {
+    let now = project.element(id).and_then(|e| project.element_type(e.type_id));
     now.and_then(|t| crate::annotate::section_label(project, &t.data)).unwrap_or_default()
 }
 
+/// The profiles a connection has to do with: of its member, of those it comes to and of the other it joins.
+pub fn joined_profiles(project: &Project, geom: &ModelGeometry, id: ElementId, c: &Connection) -> String {
+    let mut all = vec![profile_of(project, c.member)];
+    if let Some(g) = geom.connections.get(&id) {
+        all.extend(g.supports.iter().chain(g.partner.iter().map(|(p, _)| p)).map(|p| profile_of(project, *p)));
+    }
+    all.join("|")
+}
+
 /// Whether the strength of a connection was checked, as it is now.
-fn checked(project: &Project, id: ElementId) -> bool {
-    spec(project, id).is_some_and(|c| c.is_checked(&member_profile(project, c)))
+fn checked(project: &Project, geom: &ModelGeometry, id: ElementId) -> bool {
+    spec(project, id).is_some_and(|c| c.is_checked(&joined_profiles(project, geom, id, c)))
 }
 
 /// In red, that nothing of it is checked.
@@ -629,7 +638,7 @@ fn joint(project: &Project, geom: &ModelGeometry, id: ElementId, scale: u32, lab
         y -= size * 1.8 * k;
     };
     write(&mut d, format!("{name} – {} ({alike}x)", label(c.kind.key())), TITLE, None);
-    let now = member_profile(project, c);
+    let now = profile_of(project, c.member);
     if !c.spec.profile.is_empty() && c.spec.profile != now {
         write(&mut d, format!("{}: {}", label("steel-other-profile"), c.spec.profile), NOTE, Some(RED));
     } else if !c.spec.standard.is_empty() {
@@ -653,7 +662,7 @@ fn joint(project: &Project, geom: &ModelGeometry, id: ElementId, scale: u32, lab
         write(&mut d, format!("Nd = {} kN   Vd = {} kN   Md = {} kN·m", n(f.n), n(f.v), n(f.m)), NOTE, None);
     }
     write(&mut d, label("steel-in-mm"), NOTE, None);
-    if !those.is_empty() && those.iter().all(|id| checked(project, *id)) {
+    if !those.is_empty() && those.iter().all(|id| checked(project, geom, *id)) {
         write(&mut d, label("steel-checked"), NOTE, None);
     } else {
         write(&mut d, label("steel-not-checked"), NOTE + 0.6, Some(RED));
@@ -882,7 +891,7 @@ fn bases(project: &Project, geom: &ModelGeometry, level: LevelId, view: &View, l
         let g = &geom.connections[id];
         g.kind == K::BasePlate && project.element(g.member).is_some_and(|m| m.level == level)
     };
-    if marks.keys().any(|id| here(id) && !checked(project, *id)) {
+    if marks.keys().any(|id| here(id) && !checked(project, geom, *id)) {
         unchecked(&mut d, DVec2::new(lo.x, below - 5.0 * k), label);
     }
     d
@@ -1060,7 +1069,7 @@ fn materials(project: &Project, geom: &ModelGeometry, scale: u32, label: Label) 
     }
     let low = d.bounds().map_or(0.0, |(lo, _)| lo.y);
     d.text_at(DVec2::new(0.0, low - 5.0 * k), label("steel-bolts-note"), NOTE, Anchor::LeftBottom, 0.0);
-    if geom.connections.values().any(|g| g.warning.is_none() && !checked(project, g.element)) {
+    if geom.connections.values().any(|g| g.warning.is_none() && !checked(project, geom, g.element)) {
         unchecked(&mut d, DVec2::new(0.0, low - 10.0 * k), label);
     }
     d

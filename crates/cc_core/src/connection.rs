@@ -541,11 +541,11 @@ pub struct Connection {
 
 impl Connection {
     /// What its strength goes by — its kind, its sizes, its materials, the
-    /// forces said and the `profile` of its member —, as a short text that
+    /// forces said and the `profiles` it joins —, as a short text that
     /// changes when any of it does.
-    pub fn print(&self, profile: &str) -> String {
+    pub fn print(&self, profiles: &str) -> String {
         let of = (self.kind, &self.params, &self.spec.steel, &self.spec.bolts, &self.spec.electrode, &self.spec.forces);
-        let text = serde_json::to_string(&of).unwrap_or_default() + profile;
+        let text = serde_json::to_string(&of).unwrap_or_default() + profiles;
         let mut hash = 0xcbf2_9ce4_8422_2325_u64;
         for b in text.bytes() {
             hash = (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
@@ -554,8 +554,8 @@ impl Connection {
     }
 
     /// Whether its strength was checked, as it is now.
-    pub fn is_checked(&self, profile: &str) -> bool {
-        !self.spec.checked.is_empty() && self.spec.checked == self.print(profile)
+    pub fn is_checked(&self, profiles: &str) -> bool {
+        !self.spec.checked.is_empty() && self.spec.checked == self.print(profiles)
     }
 
     /// A connection with the kind's default parameters.
