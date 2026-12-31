@@ -1733,6 +1733,7 @@ impl<'a> Exporter<'a> {
                     | cc_core::RebarLayout::CapSides { .. } => ("EDGE", &[][..]),
                     cc_core::RebarLayout::Stirrups { .. }
                     | cc_core::RebarLayout::Ties { .. }
+                    | cc_core::RebarLayout::Girders { .. }
                     | cc_core::RebarLayout::WallTies { .. }
                     | cc_core::RebarLayout::PileSpiral { .. }
                     | cc_core::RebarLayout::PileTies { .. } => ("LIGATURE", &[][..]),

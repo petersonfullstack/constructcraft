@@ -21,7 +21,8 @@ pub struct PlacedSet {
     /// The beam, column, floor or foundation slab the bars are in.
     pub host: u64,
     /// `top` or `bottom` (bars along a beam), `perimeter` (a column's vertical bars), `sides`
-    /// (a beam's skin bars), `stirrups`, `slab_top` or `slab_bottom` (straight bars of a slab).
+    /// (a beam's skin bars), `stirrups`, `girders` (the diagonals of lattice girders along a
+    /// beam, `spacing` being their pitch), `slab_top` or `slab_bottom` (straight bars of a slab).
     pub layout: String,
     /// Bar type id or name (default: the type nearest `diameter`).
     #[serde(default, rename = "type")]
@@ -35,6 +36,12 @@ pub struct PlacedSet {
     /// Distance between stirrups or between the bars of a slab, meters.
     #[serde(default)]
     pub spacing: Option<f64>,
+    /// `girders`: how high the top chord is over the bottom ones, meters.
+    #[serde(default)]
+    pub height: Option<f64>,
+    /// `girders`: how far apart the two bottom chords are, meters (default 0.08).
+    #[serde(default)]
+    pub width: Option<f64>,
     /// Concrete cover, meters (default: the project's).
     #[serde(default)]
     pub cover: Option<f64>,
@@ -47,7 +54,8 @@ pub struct PlacedSet {
     #[serde(default)]
     pub to: Option<f64>,
     /// Beams: the leg of a 90° bend at the start and at the end of the bars, meters, measured to
-    /// the line of the bar, towards the middle of the section (default 0: straight).
+    /// the line of the bar, towards the middle of the section (default 0: straight); those of
+    /// the sides bend across the beam.
     #[serde(default)]
     pub legs: Option<[f64; 2]>,
     /// Beams: the layer the bars are in, 0 (default) next to the face.
@@ -168,6 +176,15 @@ impl PlacedSet {
             ("bottom", Host::Beam) => RebarLayout::Longitudinal { face: BarFace::Bottom, count },
             ("perimeter", Host::Column) => RebarLayout::Longitudinal { face: BarFace::Perimeter, count },
             ("sides", Host::Beam) => RebarLayout::Sides { count, spacing: 0.0 },
+            ("girders", Host::Beam) => RebarLayout::Girders {
+                count: self.across.as_ref().map_or(self.count.unwrap_or(1), |a| a.len() as u32),
+                pitch: spacing()?,
+                height: finite(
+                    self.height.ok_or_else(|| EngineError::invalid("girders need a `height`"))?,
+                    "height",
+                )?,
+                width: finite(self.width.unwrap_or(0.08), "width")?,
+            },
             ("stirrups", Host::Beam | Host::Column) => {
                 RebarLayout::Stirrups { spacing: spacing()?, hooks: stirrup_hooks(self.hook, self.tail)? }
             }

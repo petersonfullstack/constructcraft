@@ -812,10 +812,11 @@ fn anchor_end(
 }
 
 /// A bar along the line `(v, z)` of a beam's section from `a` to `b` along
-/// the axis (`scale` meters of bar per meter of axis), with a vertical leg
-/// bent at each end (up when positive, meters; 0 for none). The corners are
-/// sharp: the legs are measured to the line of the run, as a wall bar's
-/// bent ends are.
+/// the axis (`scale` meters of bar per meter of axis), with a leg bent at
+/// each end, vertical (up when positive, meters; 0 for none) or, of a side
+/// bar, `flat`: across the beam towards its middle. The corners are sharp:
+/// the legs are measured to the line of the run, as a wall bar's bent ends
+/// are.
 struct BeamRun {
     v: f64,
     z: f64,
@@ -823,12 +824,22 @@ struct BeamRun {
     b: f64,
     scale: f64,
     legs: [f64; 2],
+    flat: bool,
 }
 
 impl BeamRun {
     /// The developed length: the legs and the run.
     fn length(&self) -> f64 {
         self.legs[0].abs() + (self.b - self.a) * self.scale + self.legs[1].abs()
+    }
+
+    /// Where the leg of `leg` meters at `u` goes.
+    fn bent(&self, g: &BeamGeom, u: f64, leg: f64) -> DVec3 {
+        if self.flat {
+            let inwards = self.v - leg.abs() * self.v.signum();
+            return g.world(u, inwards).extend(g.z_at(u).0 + self.z * g.stretch()) - self.at(g, u);
+        }
+        DVec3::Z * leg
     }
 
     /// The point `u` along the axis of `g` on the bar's line.
@@ -844,9 +855,9 @@ impl BeamRun {
         let run = ((self.b - self.a) * s).max(0.0);
         let point = |x: f64| -> DVec3 {
             if x < l0 {
-                self.at(g, self.a) + DVec3::Z * self.legs[0] * (1.0 - x / l0)
+                self.at(g, self.a) + self.bent(g, self.a, self.legs[0]) * (1.0 - x / l0)
             } else if x > l0 + run && l1 > 0.0 {
-                self.at(g, self.b) + DVec3::Z * self.legs[1] * ((x - l0 - run) / l1).min(1.0)
+                self.at(g, self.b) + self.bent(g, self.b, self.legs[1]) * ((x - l0 - run) / l1).min(1.0)
             } else {
                 self.at(g, self.a + (x - l0).clamp(0.0, run) / s)
             }
@@ -1113,12 +1124,13 @@ fn beam_bars(
     };
     let bend = anchors.map(|a| a.and_then(|a| a.hook.direction(face)));
     // The part of the beam a design gives the set, with the legs of its bars
-    // towards the middle of the section.
+    // towards the middle of the section: up or down, or across it.
+    let flat = matches!(layout, RebarLayout::Sides { .. });
     let placed = r.placement.as_ref();
     let span = placed.and_then(|p| p.span);
     let own_legs = placed.map_or([0.0; 2], |p| {
         let inwards = if face == Some(BarFace::Top) { -1.0 } else { 1.0 };
-        p.legs.map(|l| if face.is_some() { l * inwards } else { 0.0 })
+        p.legs.map(|l| if face.is_some() || flat { l * inwards } else { 0.0 })
     });
     let (s0, s1) = span.map_or((u0, u1), |(a, b)| (a.max(u0), b.min(u1)));
     // The bars along the lines `(v, z)` of the section, spliced where longer than the stock.
@@ -1145,7 +1157,7 @@ fn beam_bars(
                 continue;
             }
             // The developed bar (legs and run) cut into the stock's pieces.
-            let bar = BeamRun { v, z, a, b, scale, legs };
+            let bar = BeamRun { v, z, a, b, scale, legs, flat };
             let length = bar.length();
             let pieces = splice.map_or_else(|| vec![(0.0, length)], |s| s.pieces(length, index));
             for (from, to) in pieces {
@@ -1167,6 +1179,31 @@ fn beam_bars(
             let v = (g.half - inset).max(0.0);
             let heights = side_heights(count, spacing, inset, height - inset);
             runs(heights.into_iter().flat_map(|z| [(-v, z), (v, z)]).collect())
+        }
+        RebarLayout::Girders { count, pitch, height: tall, width } => {
+            let low = cover + d / 2.0;
+            let room = (g.half - cover - width / 2.0).max(0.0);
+            let across = match placed.filter(|p| !p.across.is_empty()) {
+                Some(p) => p.across.clone(),
+                None => spread(count as usize, room),
+            };
+            let half = pitch / 2.0;
+            let steps = (((s1 - s0) / half + 1e-6).floor() as usize).min(MAX_BARS / 40);
+            let mut out = Vec::new();
+            for v in across {
+                for side in [-0.5, 0.5] {
+                    let points: Vec<DVec3> = (0..=steps)
+                        .map(|i| {
+                            let u = s0 + half * i as f64;
+                            if i % 2 == 0 { at(u, v + side * width, low) } else { at(u, v, low + tall) }
+                        })
+                        .collect();
+                    if points.len() > 1 && out.len() < MAX_BARS {
+                        out.push(Bar::new(points, false));
+                    }
+                }
+            }
+            out
         }
         // Single legs: from a bottom bar to the top bar above it, a hook at each end.
         RebarLayout::Ties { spacing, ref faces } => {
@@ -1475,8 +1512,9 @@ fn column_bars(
             }
             bars
         }
-        // Side bars belong to beams, wall bars to walls, slab bars to slabs.
+        // Side bars and girders belong to beams, wall bars to walls, slab bars to slabs.
         RebarLayout::Sides { .. }
+        | RebarLayout::Girders { .. }
         | RebarLayout::WallHorizontal { .. }
         | RebarLayout::WallVertical { .. }
         | RebarLayout::WallTies { .. }

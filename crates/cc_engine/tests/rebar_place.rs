@@ -142,3 +142,40 @@ fn splices_are_shared_among_groups() {
     s.groups = 0;
     assert!(!s.is_valid());
 }
+
+#[test]
+fn side_bars_bend_across_the_beam_at_their_ends() {
+    let (mut s, b) = session();
+    let ids = place(
+        &mut s,
+        json!([{"host": b, "layout": "sides", "diameter": 0.008, "count": 1, "cover": 0.03, "from": 0.03, "to": 5.0, "legs": [0.10, 0.0]}]),
+    );
+    let sides = bars(&mut s, ids[0]);
+    assert_eq!(sides.len(), 2);
+    for bar in &sides {
+        assert_eq!(bar.points.len(), 3);
+        let (tip, corner) = (bar.points[0], bar.points[1]);
+        assert!((tip.z - corner.z).abs() < 1e-9 && (tip.x - corner.x).abs() < 1e-9);
+        assert!((corner.y.abs() - tip.y.abs() * tip.y.signum() * corner.y.signum() - 0.10).abs() < 1e-9, "{tip} {corner}");
+        assert!((bar.length() - 5.07).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn lattice_girders_stand_along_a_beam() {
+    let (mut s, b) = session();
+    let ids = place(
+        &mut s,
+        json!([{"host": b, "layout": "girders", "diameter": 0.006, "count": 1, "cover": 0.03, "spacing": 0.20, "height": 0.25, "width": 0.09, "from": 0.05, "to": 5.95}]),
+    );
+    let web = bars(&mut s, ids[0]);
+    assert_eq!(web.len(), 2);
+    let p = &web[0].points;
+    assert_eq!(p.len(), 60);
+    assert!((p[1].z - p[0].z - 0.25).abs() < 1e-9 && (p[1].x - p[0].x - 0.10).abs() < 1e-9);
+    assert!(((web[1].points[0].y - p[0].y).abs() - 0.09).abs() < 1e-9 && p[1].y.abs() < 1e-9);
+    let text = cc_core::to_ron(s.project()).unwrap();
+    assert!(cc_core::from_ron(&text).is_ok());
+    let bad = s.execute("rebar_place", json!({"sets": [{"host": b, "layout": "girders", "spacing": 0.2}]}));
+    assert!(bad.is_err());
+}

@@ -2774,7 +2774,9 @@ fn rebar_role(layout: &cc_core::RebarLayout) -> String {
         cc_core::RebarLayout::Longitudinal { face, .. } => tr(face.key()),
         cc_core::RebarLayout::Stirrups { .. } => t!("bars-stirrups"),
         cc_core::RebarLayout::Sides { .. } => t!("bars-sides"),
-        cc_core::RebarLayout::Ties { .. } | cc_core::RebarLayout::WallTies { .. } => t!("bars-ties"),
+        cc_core::RebarLayout::Ties { .. }
+        | cc_core::RebarLayout::WallTies { .. }
+        | cc_core::RebarLayout::Girders { .. } => t!("bars-ties"),
         cc_core::RebarLayout::SlabStraight { top, angle_deg, .. } => {
             format!("{} {angle_deg:.0}° · {}", t!("bars-slab-straight"), slab_layer(*top))
         }

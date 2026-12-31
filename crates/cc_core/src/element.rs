@@ -1775,6 +1775,11 @@ pub enum RebarLayout {
     /// top and bottom bars: `count` on each face, or with a count of 0 as
     /// many as keep them at most `spacing` apart over the height.
     Sides { count: u32, spacing: f64 },
+    /// The diagonals of `count` lattice girders standing along a beam in
+    /// place of stirrups: of each, two bars that zigzag every `pitch` along
+    /// it between the bottom chords, `width` apart, and the top chord,
+    /// `height` over them. The chords are longitudinal sets of their own.
+    Girders { count: u32, pitch: f64, height: f64, width: f64 },
     /// Cross-ties of a column every `spacing` up it: a straight bar with a
     /// hook at each end from every bar of its longitudinal set that is not
     /// at a corner, across the section to the bar opposite. With `faces`,
@@ -2122,6 +2127,11 @@ impl RebarLayout {
             RebarLayout::Longitudinal { count, .. } => (1..=200).contains(count),
             RebarLayout::Stirrups { spacing, hooks } => spaced(*spacing) && hooks.is_none_or(|h| h.is_valid()),
             RebarLayout::Ties { spacing, .. } => spaced(*spacing),
+            RebarLayout::Girders { count, pitch, height, width } => {
+                (1..=20).contains(count)
+                    && spaced(*pitch)
+                    && [height, width].iter().all(|v| v.is_finite() && (0.01..=2.0).contains(*v))
+            }
             RebarLayout::Sides { count, spacing } => {
                 *count <= 200 && spacing.is_finite() && (*count > 0 || spaced(*spacing))
             }
