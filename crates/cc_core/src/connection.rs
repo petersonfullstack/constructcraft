@@ -482,6 +482,10 @@ pub struct JointSpec {
     pub profile: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub forces: Option<JointForces>,
+    /// What it was when whoever checks its strength found it right
+    /// ([`Connection::print`]); "" when nobody did.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub checked: String,
 }
 
 impl JointSpec {
@@ -494,6 +498,9 @@ impl JointSpec {
     }
 
     pub fn check(&self) -> Result<(), String> {
+        if self.checked.len() > 16 {
+            return Err("checked is written by connections_checked".into());
+        }
         if self.clone().texts().iter().any(|t| t.chars().count() > MAX_NAME) {
             return Err(format!("steel, bolts, electrode, standard and profile take up to {MAX_NAME} characters"));
         }
@@ -533,6 +540,24 @@ pub struct Connection {
 }
 
 impl Connection {
+    /// What its strength goes by — its kind, its sizes, its materials, the
+    /// forces said and the `profile` of its member —, as a short text that
+    /// changes when any of it does.
+    pub fn print(&self, profile: &str) -> String {
+        let of = (self.kind, &self.params, &self.spec.steel, &self.spec.bolts, &self.spec.electrode, &self.spec.forces);
+        let text = serde_json::to_string(&of).unwrap_or_default() + profile;
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        for b in text.bytes() {
+            hash = (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+        format!("{hash:016x}")
+    }
+
+    /// Whether its strength was checked, as it is now.
+    pub fn is_checked(&self, profile: &str) -> bool {
+        !self.spec.checked.is_empty() && self.spec.checked == self.print(profile)
+    }
+
     /// A connection with the kind's default parameters.
     pub fn new(member: ElementId, end: MemberEnd, kind: ConnectionKind) -> Self {
         Self { member, end, kind, params: kind.defaults(), spec: JointSpec::default() }

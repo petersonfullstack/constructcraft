@@ -11,7 +11,7 @@ use crate::registry::{Command, CommandKind};
 use crate::session::Session;
 use crate::t;
 use cc_core::StructureDrawing;
-use cc_core::connection::ConnectionKind;
+use cc_core::connection::{ConnectionKind, JointForces};
 use cc_core::{
     Beam, Category, Column, ElementId, ElementKind, ElementType, ElementTypeId, Floor, Layer, LayerFunction, LevelId,
     MaterialClass, Project, Railing, RailingTubes, StairBuild, StairConstruction, StairRules, Stringers, TreadRule,
@@ -137,6 +137,64 @@ impl Command for SteelList {
             "idle": idle,
             "tables": tables,
         }))
+    }
+}
+
+/// What was found of the strength of a connection.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JointFound {
+    pub id: u64,
+    /// The design forces it was checked with, kN and kN·m.
+    pub n: f64,
+    pub v: f64,
+    pub m: f64,
+    /// Whether it takes them.
+    pub passes: bool,
+}
+
+/// Say of connections, by the program that worked out their strength, the
+/// forces they were checked with and whether they take them: their drawings
+/// show the forces and no longer say that they are not checked, until their
+/// sizes, their steel or their member change. Returns how many `changed`.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionsChecked {
+    pub joints: Vec<JointFound>,
+}
+
+impl Command for ConnectionsChecked {
+    const NAME: &'static str = "connections_checked";
+    const KIND: CommandKind = CommandKind::Edit;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        let p = s.project();
+        let mut new = Vec::new();
+        for j in &self.joints {
+            let id = ElementId(j.id);
+            let Some(ElementKind::Connection(c)) = p.element(id).map(|e| &e.kind) else {
+                return Err(EngineError::invalid(format!("{} is not a connection", j.id)));
+            };
+            let mut c = c.clone();
+            let tenth = |v: f64| (v * 10.0).round() / 10.0;
+            c.spec.forces = Some(JointForces { n: tenth(j.n), v: tenth(j.v), m: tenth(j.m) });
+            c.spec.checked = if j.passes { c.print(&steel::member_profile(p, &c)) } else { String::new() };
+            c.spec.check().map_err(EngineError::invalid)?;
+            if p.element(id).is_some_and(|e| !matches!(&e.kind, ElementKind::Connection(o) if o.spec == c.spec)) {
+                new.push((id, c));
+            }
+        }
+        let changed = new.len();
+        if changed > 0 {
+            edit(s, t!("tx-steel-drawings"), |e| {
+                for (id, c) in new {
+                    if let Some(e) = e.element_mut(id) {
+                        e.kind = ElementKind::Connection(c);
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        Ok(json!({"changed": changed}))
     }
 }
 

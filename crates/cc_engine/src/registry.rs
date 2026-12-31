@@ -298,6 +298,7 @@ registry![
         connection::ConnectionTry,
         steel::SteelList,
         steel::SteelDrawingsCreate,
+        steel::ConnectionsChecked,
         steel::SteelPlatformCreate,
         steel::PipeRackCreate,
         steel::LadderCreate,

@@ -5219,6 +5219,7 @@ steel-holes = Furos
 steel-electrode = Eletrodo
 steel-cope = Recorte na viga
 steel-not-checked = LIGAÇÃO NÃO VERIFICADA
+steel-checked = LIGAÇÃO VERIFICADA (NBR 8800:2024) PARA ESSES ESFORÇOS
 steel-in-mm = Medidas em milímetros
 steel-bases = Bases dos pilares
 steel-members = Perfis

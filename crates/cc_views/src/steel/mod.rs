@@ -15,7 +15,7 @@ use crate::projected::Frame;
 use crate::schedule::{Cell, Row, Split, Table, drawing_split};
 use crate::{Anchor, Drawing2D, LineStyle, format};
 use cc_core::StructureDrawing;
-use cc_core::connection::{Connection, ConnectionKind as K};
+use cc_core::connection::{Connection, ConnectionKind as K, JointForces};
 use cc_core::{ColumnAlign, ElementId, ElementKind, LevelId, Project, View};
 use cc_geom::ModelGeometry;
 use cc_geom::connection::{Block, ConnectionGeom, Part, Plate, WeldKind};
@@ -74,6 +74,17 @@ pub fn stands_for(project: &Project, geom: &ModelGeometry, id: ElementId, mark: 
         return id;
     }
     marks.iter().find(|(_, m)| *m == mark).map_or(id, |(id, _)| *id)
+}
+
+/// The profile of the member of a connection, as it is named.
+pub fn member_profile(project: &Project, c: &Connection) -> String {
+    let now = project.element(c.member).and_then(|e| project.element_type(e.type_id));
+    now.and_then(|t| crate::annotate::section_label(project, &t.data)).unwrap_or_default()
+}
+
+/// Whether the strength of a connection was checked, as it is now.
+fn checked(project: &Project, id: ElementId) -> bool {
+    spec(project, id).is_some_and(|c| c.is_checked(&member_profile(project, c)))
 }
 
 /// In red, that nothing of it is checked.
@@ -618,8 +629,7 @@ fn joint(project: &Project, geom: &ModelGeometry, id: ElementId, scale: u32, lab
         y -= size * 1.8 * k;
     };
     write(&mut d, format!("{name} – {} ({alike}x)", label(c.kind.key())), TITLE, None);
-    let now = project.element(c.member).and_then(|e| project.element_type(e.type_id));
-    let now = now.and_then(|t| crate::annotate::section_label(project, &t.data)).unwrap_or_default();
+    let now = member_profile(project, c);
     if !c.spec.profile.is_empty() && c.spec.profile != now {
         write(&mut d, format!("{}: {}", label("steel-other-profile"), c.spec.profile), NOTE, Some(RED));
     } else if !c.spec.standard.is_empty() {
@@ -632,12 +642,22 @@ fn joint(project: &Project, geom: &ModelGeometry, id: ElementId, scale: u32, lab
         let text: Vec<String> = g.copes.iter().map(|c| format!("{} x {}", mm(c.length), mm(c.depth))).collect();
         write(&mut d, format!("{} {}", label("steel-cope"), text.join(", ")), NOTE, None);
     }
-    if let Some(f) = c.spec.forces {
+    // Of those alike, the most of each force.
+    let those: Vec<ElementId> = marks.iter().filter(|(_, m)| **m == name).map(|(id, _)| *id).collect();
+    let forces = those.iter().filter_map(|id| spec(project, *id)?.spec.forces).reduce(|a, b| {
+        let more = |a: f64, b: f64| if b.abs() > a.abs() { b } else { a };
+        JointForces { n: more(a.n, b.n), v: more(a.v, b.v), m: more(a.m, b.m) }
+    });
+    if let Some(f) = forces {
         let n = |v: f64| format::number(v, 1);
         write(&mut d, format!("Nd = {} kN   Vd = {} kN   Md = {} kN·m", n(f.n), n(f.v), n(f.m)), NOTE, None);
     }
     write(&mut d, label("steel-in-mm"), NOTE, None);
-    write(&mut d, label("steel-not-checked"), NOTE + 0.6, Some(RED));
+    if !those.is_empty() && those.iter().all(|id| checked(project, *id)) {
+        write(&mut d, label("steel-checked"), NOTE, None);
+    } else {
+        write(&mut d, label("steel-not-checked"), NOTE + 0.6, Some(RED));
+    }
     let legend = colored::legend(g, k, label);
     colored::put(&mut d, DVec2::new(side, y), legend);
     d
@@ -858,7 +878,11 @@ fn bases(project: &Project, geom: &ModelGeometry, level: LevelId, view: &View, l
     let shift = DVec2::new(lo.x, lo.y - drop - 10.0 * k);
     let below = list.bounds().map_or(0.0, |(lo, _)| lo.y) + shift.y;
     d.prims.extend(list.prims.iter().map(|p| p.mapped(|q| q + shift)));
-    if !kinds.is_empty() {
+    let here = |id: &ElementId| {
+        let g = &geom.connections[id];
+        g.kind == K::BasePlate && project.element(g.member).is_some_and(|m| m.level == level)
+    };
+    if marks.keys().any(|id| here(id) && !checked(project, *id)) {
         unchecked(&mut d, DVec2::new(lo.x, below - 5.0 * k), label);
     }
     d
@@ -1036,7 +1060,7 @@ fn materials(project: &Project, geom: &ModelGeometry, scale: u32, label: Label) 
     }
     let low = d.bounds().map_or(0.0, |(lo, _)| lo.y);
     d.text_at(DVec2::new(0.0, low - 5.0 * k), label("steel-bolts-note"), NOTE, Anchor::LeftBottom, 0.0);
-    if geom.connections.values().any(|g| g.warning.is_none()) {
+    if geom.connections.values().any(|g| g.warning.is_none() && !checked(project, g.element)) {
         unchecked(&mut d, DVec2::new(0.0, low - 10.0 * k), label);
     }
     d

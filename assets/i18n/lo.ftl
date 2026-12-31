@@ -5221,6 +5221,7 @@ steel-holes = Holes
 steel-electrode = Electrode
 steel-cope = Beam cope
 steel-not-checked = CONNECTION NOT CHECKED
+steel-checked = CONNECTION CHECKED (NBR 8800:2024) FOR THESE FORCES
 steel-in-mm = Sizes in millimeters
 steel-bases = Column Bases
 steel-members = Profiles
