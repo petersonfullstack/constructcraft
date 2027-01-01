@@ -19,13 +19,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// Names of the stair shapes in commands.
-pub const SHAPES: [(&str, StairShape); 6] = [
+pub const SHAPES: [(&str, StairShape); 7] = [
     ("straight", StairShape::Straight),
     ("straight_landing", StairShape::StraightLanding),
     ("l_shaped", StairShape::LShaped),
     ("u_shaped", StairShape::UShaped),
     ("three_flight", StairShape::ThreeFlight),
     ("spiral", StairShape::Spiral),
+    ("free", StairShape::Free),
 ];
 
 const TURNS: [(&str, Turn); 2] = [("left", Turn::Left), ("right", Turn::Right)];
@@ -60,7 +61,7 @@ pub struct StairCreate {
     pub top_level: Option<Ref>,
     /// Plan shape: `straight` (default), `straight_landing`, `l_shaped`,
     /// `u_shaped`, `three_flight` (up, across and back, with a landing at
-    /// each corner) or `spiral`.
+    /// each corner), `spiral` or `free` (the flights of `legs`).
     #[serde(default)]
     pub shape: Option<String>,
     /// Side the stair turns to, walking up: `left` (default) or `right`.
@@ -90,6 +91,15 @@ pub struct StairCreate {
     /// Radius of the inner edge of a spiral stair, meters (default 0.15; 6" in imperial projects).
     #[serde(default)]
     pub inner_radius: Option<f64>,
+    /// The flights of a `free` stair, one after another: each with its
+    /// `risers` (0: an equal part; the last takes the rest), how much it
+    /// turns itself (`bend`, degrees, 0 straight), and the landing after it —
+    /// how much it turns (`turn`, degrees: 0, up to 135, or 180) and its
+    /// depth (`landing`, 0: the stair width) — or `joined: true` to go on
+    /// with no landing. Angles are positive to the side of `turn`.
+    #[serde(default)]
+    #[schemars(with = "Option<Vec<Value>>")]
+    pub legs: Option<cc_core::StairLegs>,
     /// Posts under the landings of an assembled stair, down to its base: a
     /// list per landing (up the stair) of places round its edge, named
     /// walking onto it (front: where the stair arrives; inner: the side it
@@ -150,6 +160,9 @@ impl StairCreate {
         if let Some(v) = self.inner_radius {
             layout.inner_radius = finite(v, "inner_radius")?.max(0.0);
         }
+        if let Some(legs) = self.legs {
+            layout.legs = legs;
+        }
         if let Some(lists) = &self.posts {
             if lists.len() > layout.posts.len() {
                 return Err(EngineError::invalid("a stair has at most two landings"));
@@ -202,7 +215,8 @@ impl Command for StairCreate {
 /// Check a stair's steps: riser count and height, tread on the walking line,
 /// Blondel's step `2 × riser + tread` and the rules of its type they break
 /// (riser out of range, short tread, step out of the Blondel range, short
-/// landing). `flights` has how high each flight goes; `landings` lists each landing's elevation and the places round
+/// landing). `flights` has how high each flight goes; `runs`, the flights
+/// of a free stair in plan, each with the landing after it; `landings` lists each landing's elevation and the places round
 /// its edge where a post can stand under an assembled stair (where its
 /// beams reach the edge), with their plan points and whether one stands there.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -243,9 +257,25 @@ impl Command for StairCheck {
             })
             .collect();
         let mut heights = vec![g.base];
-        heights.extend(g.landings.iter().map(|l| l.z));
+        heights.extend(g.steps.iter().filter(|s| s.kind == cc_geom::StepKind::Landing).map(|s| s.z));
         heights.push(g.top);
+        let runs: Vec<Value> = g
+            .runs()
+            .into_iter()
+            .map(|r| {
+                json!({
+                    "origin": [r.origin.x, r.origin.y],
+                    "dir": [r.dir.x, r.dir.y],
+                    "treads": r.treads,
+                    "bend_deg": r.bend.to_degrees(),
+                    "center": r.center.map(|c| [c.x, c.y]),
+                    "landing": r.landing.map(|l| l.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>()),
+                })
+            })
+            .collect();
         Ok(json!({
+            "runs": runs,
+            "width": g.width,
             "risers": g.risers,
             "riser": g.riser,
             "tread": g.tread,

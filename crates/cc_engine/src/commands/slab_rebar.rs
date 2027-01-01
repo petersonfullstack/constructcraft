@@ -264,7 +264,14 @@ impl Command for SlabRebarCreate {
                 } else {
                     sets.push((
                         type_id,
-                        RebarLayout::SlabStraight { top, angle_deg: angle, spacing: step, inner: false, hook },
+                        RebarLayout::SlabStraight {
+                            top,
+                            angle_deg: angle,
+                            spacing: step,
+                            inner: false,
+                            hook,
+                            hook_far: None,
+                        },
                     ));
                     let cross = RebarLayout::SlabStraight {
                         top,
@@ -272,6 +279,7 @@ impl Command for SlabRebarCreate {
                         spacing: cross_step,
                         inner: true,
                         hook,
+                        hook_far: None,
                     };
                     sets.push((cross_type, cross));
                 }

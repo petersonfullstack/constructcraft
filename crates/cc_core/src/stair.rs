@@ -21,16 +21,21 @@ pub enum StairShape {
     ThreeFlight,
     /// Treads around a center (spiral or helical stair).
     Spiral,
+    /// The flights of `legs`, one after another: straight or curved, each
+    /// with a landing that turns any way after it, or going straight on into
+    /// the next.
+    Free,
 }
 
 impl StairShape {
-    pub const ALL: [StairShape; 6] = [
+    pub const ALL: [StairShape; 7] = [
         StairShape::Straight,
         StairShape::StraightLanding,
         StairShape::LShaped,
         StairShape::UShaped,
         StairShape::ThreeFlight,
         StairShape::Spiral,
+        StairShape::Free,
     ];
 
     pub fn key(self) -> &'static str {
@@ -41,12 +46,16 @@ impl StairShape {
             StairShape::UShaped => "stair-shape-u",
             StairShape::ThreeFlight => "stair-shape-three-flight",
             StairShape::Spiral => "stair-shape-spiral",
+            StairShape::Free => "stair-shape-free",
         }
     }
 
     /// Whether the stair turns (so the side it turns to matters).
     pub fn turns(self) -> bool {
-        matches!(self, StairShape::LShaped | StairShape::UShaped | StairShape::ThreeFlight | StairShape::Spiral)
+        matches!(
+            self,
+            StairShape::LShaped | StairShape::UShaped | StairShape::ThreeFlight | StairShape::Spiral | StairShape::Free
+        )
     }
 
     /// Whether the stair has flights split by landings (or winders).
@@ -94,6 +103,95 @@ impl Turn {
     }
 }
 
+/// A flight of a free stair and what comes after it. Angles are in degrees,
+/// positive to the side the stair turns to.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StairLeg {
+    /// Risers, the one up to the landing after it among them (0: an equal
+    /// part of those the others leave). The last flight takes what is left.
+    pub risers: u32,
+    /// How much the flight itself turns (0: a straight one); its radius is
+    /// the one its treads ask for on the walking line.
+    pub bend: f64,
+    /// How much the landing after it turns: 0 goes straight on, 180 and -180
+    /// come back beside it, `gap` away.
+    pub turn: f64,
+    /// Depth of that landing along the flight (0: the stair width).
+    pub landing: f64,
+    /// Goes on into the next flight with no landing between them.
+    pub joined: bool,
+}
+
+/// Most flights in a free stair.
+pub const MAX_LEGS: usize = 12;
+
+/// The flights of a free stair: a short list, in files and commands too.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(try_from = "Vec<StairLeg>", into = "Vec<StairLeg>")]
+pub struct StairLegs {
+    count: usize,
+    legs: [StairLeg; MAX_LEGS],
+}
+
+impl TryFrom<Vec<StairLeg>> for StairLegs {
+    type Error = String;
+    fn try_from(legs: Vec<StairLeg>) -> Result<Self, String> {
+        if legs.len() > MAX_LEGS {
+            return Err(format!("a stair has at most {MAX_LEGS} flights"));
+        }
+        let mut out = StairLegs { count: legs.len(), ..Default::default() };
+        for (to, leg) in out.legs.iter_mut().zip(legs) {
+            if !leg.bend.is_finite() || leg.bend.abs() > 720.0 {
+                return Err("a flight turns at most 720 degrees".into());
+            }
+            let turn = leg.turn.abs();
+            if !leg.turn.is_finite() || !(turn <= 135.0 || (turn - 180.0).abs() < 1e-6) {
+                return Err("a landing turns up to 135 degrees, or 180".into());
+            }
+            if !leg.landing.is_finite() || !(0.0..=20.0).contains(&leg.landing) {
+                return Err("a landing is at most 20 m deep".into());
+            }
+            *to = StairLeg { risers: leg.risers.min(MAX_RISERS), ..leg };
+        }
+        Ok(out)
+    }
+}
+
+impl From<StairLegs> for Vec<StairLeg> {
+    fn from(legs: StairLegs) -> Self {
+        legs.as_slice().to_vec()
+    }
+}
+
+impl StairLegs {
+    pub fn as_slice(&self) -> &[StairLeg] {
+        &self.legs[..self.count.min(MAX_LEGS)]
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    /// The flights with their risers counted out of `risers`, none under two
+    /// treads' worth when there are enough; those past the count are left out.
+    pub fn counted(&self, risers: usize) -> Vec<StairLeg> {
+        let mut legs = if self.is_empty() { vec![StairLeg::default()] } else { self.as_slice().to_vec() };
+        let told: usize = legs[..legs.len() - 1].iter().map(|l| l.risers as usize).sum();
+        let open = 1 + legs[..legs.len() - 1].iter().filter(|l| l.risers == 0).count();
+        let each = (risers.saturating_sub(told) / open).max(1);
+        let mut left = risers;
+        let last = legs.len() - 1;
+        for (i, leg) in legs.iter_mut().enumerate() {
+            let n = if i == last { left } else { (if leg.risers == 0 { each } else { leg.risers as usize }).min(left) };
+            leg.risers = n as u32;
+            left -= n;
+        }
+        legs.retain(|l| l.risers > 0);
+        legs
+    }
+}
+
 /// Plan layout of a stair element (all fields have defaults, so files from
 /// before shaped stairs read as straight ones).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -129,6 +227,9 @@ pub struct StairLayout {
     /// Number of the first tread (another value continues a count from a
     /// stair below, for instance).
     pub number_start: i32,
+    /// The flights of a free stair.
+    #[serde(skip_serializing_if = "StairLegs::is_empty")]
+    pub legs: StairLegs,
 }
 
 /// Largest step number, either way from zero.
@@ -150,6 +251,7 @@ impl Default for StairLayout {
             posts: [LandingPosts::default(); 2],
             numbers: false,
             number_start: 1,
+            legs: StairLegs::default(),
         }
     }
 }

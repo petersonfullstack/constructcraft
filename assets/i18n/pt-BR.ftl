@@ -2372,6 +2372,7 @@ stair-shape-l = Em L
 stair-shape-u = Em U
 stair-shape-three-flight = Em U com três lances
 stair-shape-spiral = Espiral / helicoidal
+stair-shape-free = Livre, lance a lance
 stair-turn-left = À esquerda
 stair-turn-right = À direita
 stair-build-solid = Maciça (aterro)

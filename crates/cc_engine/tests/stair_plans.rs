@@ -171,3 +171,28 @@ fn the_floor_above_hides_what_it_covers_of_a_stair() {
     run(&mut s, "element_set", json!({"id": slab, "params": {"openings": []}}));
     assert!(projected(&mut s, upper, stair).is_empty());
 }
+
+/// A free stair comes back with each of its flights and landings in plan.
+#[test]
+fn a_free_stair_tells_its_flights() {
+    let mut s = Session::default();
+    let ground = levels(&mut s)[0];
+    let args = json!({"start": [1, 2], "direction": 90, "level": ground, "shape": "free", "turn": "right", "risers": 17,
+        "gap": 0.2, "legs": [{"risers": 6, "turn": 180}, {"risers": 5, "bend": 90, "joined": true}, {}]});
+    let stair = id(&run(&mut s, "stair_create", args));
+    let check = run(&mut s, "stair_check", json!({"id": stair}));
+    let runs = check["runs"].as_array().unwrap();
+    let treads: Vec<u64> = runs.iter().map(|r| r["treads"].as_u64().unwrap()).collect();
+    assert_eq!(treads, [5, 5, 5]);
+    assert_eq!(runs[0]["landing"].as_array().unwrap().len(), 4);
+    assert!(runs[1]["landing"].is_null() && runs[1]["center"].is_array());
+    // Turning right, it comes back down the page beside the first flight, then turns right again.
+    assert!(runs[1]["dir"][1].as_f64().unwrap() < -0.99 && runs[1]["origin"][0].as_f64().unwrap() > 1.5);
+    assert!((runs[1]["bend_deg"].as_f64().unwrap() + 90.0).abs() < 1e-6);
+    assert!(runs[2]["dir"][0].as_f64().unwrap() < -0.99);
+    // Its flights are changed one by one, and what is no stair is refused.
+    run(&mut s, "element_set", json!({"id": stair, "params": {"layout": {"legs": [{"risers": 9, "turn": 90}, {}]}}}));
+    assert_eq!(run(&mut s, "stair_check", json!({"id": stair}))["runs"].as_array().unwrap().len(), 2);
+    let wrong = json!({"id": stair, "params": {"layout": {"legs": [{"turn": 160}, {}]}}});
+    assert!(s.execute("element_set", wrong).is_err());
+}

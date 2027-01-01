@@ -2372,6 +2372,7 @@ stair-shape-l = En L
 stair-shape-u = En U
 stair-shape-three-flight = En U de tres tramos
 stair-shape-spiral = De caracol / helicoidal
+stair-shape-free = Libre, tramo a tramo
 stair-turn-left = A la izquierda
 stair-turn-right = A la derecha
 stair-build-solid = Maciza (sobre relleno)

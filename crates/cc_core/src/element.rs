@@ -1876,6 +1876,7 @@ pub enum RebarLayout {
     /// slab's edge by that length: towards the middle of the slab when
     /// positive (down for top bars), out of it when negative (into the wall
     /// above a top bar or below a bottom one); 0 for straight ends.
+    /// `hook_far` is the one at the end the bars go to, when it is another.
     SlabStraight {
         top: bool,
         angle_deg: f64,
@@ -1884,6 +1885,8 @@ pub enum RebarLayout {
         inner: bool,
         #[serde(default)]
         hook: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hook_far: Option<f64>,
     },
     /// Ring bars of a slab's layer around `center` (default: the middle of
     /// the slab), `spacing` apart, clipped to the slab.
@@ -2205,8 +2208,9 @@ impl RebarLayout {
             RebarLayout::StripTransverse { spacing, .. } | RebarLayout::StripLongitudinal { spacing, .. } => {
                 spaced(*spacing)
             }
-            RebarLayout::SlabStraight { angle_deg, spacing, hook, .. } => {
-                spaced(*spacing) && angle_deg.is_finite() && hook.is_finite() && hook.abs() <= slab_bars::MAX_LENGTH
+            RebarLayout::SlabStraight { angle_deg, spacing, hook, hook_far, .. } => {
+                let bends = |v: f64| v.is_finite() && v.abs() <= slab_bars::MAX_LENGTH;
+                spaced(*spacing) && angle_deg.is_finite() && bends(*hook) && hook_far.is_none_or(bends)
             }
             RebarLayout::SlabRing { spacing, center, .. } => spaced(*spacing) && center.is_none_or(|c| c.is_finite()),
             RebarLayout::SlabRadial { count, center, start, intermediate, .. } => {

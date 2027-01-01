@@ -2372,6 +2372,7 @@ stair-shape-l = L-shaped
 stair-shape-u = U-shaped
 stair-shape-three-flight = U-shaped, three flights
 stair-shape-spiral = Spiral / helical
+stair-shape-free = Free, flight by flight
 stair-turn-left = Left
 stair-turn-right = Right
 stair-build-solid = Solid (on fill)

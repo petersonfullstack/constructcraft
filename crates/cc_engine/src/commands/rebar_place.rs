@@ -87,6 +87,10 @@ pub struct PlacedSet {
     /// Slabs: the bend of the ends on the slab's edge, meters, as in `slab_rebar_create`.
     #[serde(default)]
     pub edge_hook: Option<f64>,
+    /// The same at the end the bars go to along `angle`, when it is another
+    /// (default: as `edge_hook`).
+    #[serde(default)]
+    pub edge_hook_far: Option<f64>,
     /// Columns: the bars on each face, as in `rebar_create`.
     #[serde(default)]
     pub faces: Option<Vec<u32>>,
@@ -182,8 +186,10 @@ impl PlacedSet {
             None => bar_type(p, finite(self.diameter.unwrap_or(0.01), "diameter")?)?,
         };
         let cover = finite(self.cover.unwrap_or(p.defaults().rebar[0]), "cover")?.max(0.0);
-        let set =
-            Rebar { partition: super::rebar::partition_arg(self.partition.as_deref())?, ..Rebar::new(id, layout, cover) };
+        let set = Rebar {
+            partition: super::rebar::partition_arg(self.partition.as_deref())?,
+            ..Rebar::new(id, layout, cover)
+        };
         if !set.is_valid() {
             return Err(EngineError::invalid(format!("the `bars` of a set in element {} cannot be used", self.host)));
         }
@@ -217,6 +223,7 @@ impl PlacedSet {
                 spacing: spacing()?,
                 inner: self.inner.unwrap_or(false),
                 hook: finite(self.edge_hook.unwrap_or(0.0), "edge_hook")?,
+                hook_far: self.edge_hook_far.map(|v| finite(v, "edge_hook_far")).transpose()?,
             })
         };
         let layout = match (self.layout.as_str(), host) {
@@ -227,10 +234,7 @@ impl PlacedSet {
             ("girders", Host::Beam) => RebarLayout::Girders {
                 count: self.across.as_ref().map_or(self.count.unwrap_or(1), |a| a.len() as u32),
                 pitch: spacing()?,
-                height: finite(
-                    self.height.ok_or_else(|| EngineError::invalid("girders need a `height`"))?,
-                    "height",
-                )?,
+                height: finite(self.height.ok_or_else(|| EngineError::invalid("girders need a `height`"))?, "height")?,
                 width: finite(self.width.unwrap_or(0.08), "width")?,
             },
             ("stirrups", Host::Beam | Host::Column) => {

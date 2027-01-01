@@ -2372,6 +2372,7 @@ stair-shape-l = Viertelgewendelt (L)
 stair-shape-u = Halbgewendelt (U)
 stair-shape-three-flight = Dreiläufig (U)
 stair-shape-spiral = Wendel / Spindel
+stair-shape-free = Frei, Lauf für Lauf
 stair-turn-left = Links
 stair-turn-right = Rechts
 stair-build-solid = Massiv (auf Erdreich)

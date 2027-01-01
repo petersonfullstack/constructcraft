@@ -2372,6 +2372,7 @@ stair-shape-l = L 形
 stair-shape-u = U 形
 stair-shape-three-flight = 三跑 U 形
 stair-shape-spiral = 螺旋梯
+stair-shape-free = 自由（逐跑）
 stair-turn-left = 向左
 stair-turn-right = 向右
 stair-build-solid = 實心（填土）

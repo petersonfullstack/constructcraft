@@ -345,7 +345,7 @@ fn level_bars(slab: &Slab, r: &Rebar, d: f64, other: f64) -> Vec<Bar> {
         }
     };
     match r.layout {
-        RebarLayout::SlabStraight { top, angle_deg, spacing, inner, hook } => {
+        RebarLayout::SlabStraight { top, angle_deg, spacing, inner, hook, hook_far } => {
             let z = height(top, inner);
             let dir = DVec2::from_angle(angle_deg.to_radians());
             let across = dir.perp();
@@ -372,7 +372,8 @@ fn level_bars(slab: &Slab, r: &Rebar, d: f64, other: f64) -> Vec<Bar> {
                 (first..=last).take(MAX_LINES).map(|k| k as f64 * spacing).collect()
             };
             // A positive hook turns towards the middle of the slab: down from a top bar.
-            let leg = if top { -hook } else { hook };
+            let up = |v: f64| if top { -v } else { v };
+            let (near, far) = (up(hook), up(hook_far.unwrap_or(hook)));
             let past = r.placement.as_ref().is_some_and(|p| p.past_edge);
             for (index, off) in lines.into_iter().enumerate() {
                 let origin = middle + across * off;
@@ -382,7 +383,7 @@ fn level_bars(slab: &Slab, r: &Rebar, d: f64, other: f64) -> Vec<Bar> {
                     whole = if past { part } else { common(&whole, &part) };
                 }
                 for s in whole {
-                    let legs = (if s.edge.0 || past { leg } else { 0.0 }, if s.edge.1 || past { leg } else { 0.0 });
+                    let legs = (if s.edge.0 || past { near } else { 0.0 }, if s.edge.1 || past { far } else { 0.0 });
                     straight(&mut bars, origin + dir * s.from, origin + dir * s.to, z, index, legs);
                 }
             }

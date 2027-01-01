@@ -2372,6 +2372,7 @@ stair-shape-l = W kształcie L
 stair-shape-u = W kształcie U
 stair-shape-three-flight = W kształcie U, trzybiegowe
 stair-shape-spiral = Kręcone / spiralne
+stair-shape-free = Dowolne, bieg po biegu
 stair-turn-left = W lewo
 stair-turn-right = W prawo
 stair-build-solid = Pełne (na gruncie)

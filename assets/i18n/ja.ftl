@@ -2372,6 +2372,7 @@ stair-shape-l = L字型
 stair-shape-u = U字型
 stair-shape-three-flight = 三方折り返し (U字型)
 stair-shape-spiral = らせん
+stair-shape-free = 自由 (段ごと)
 stair-turn-left = 左回り
 stair-turn-right = 右回り
 stair-build-solid = 固形 (埋め立て)

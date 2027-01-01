@@ -2372,6 +2372,7 @@ stair-shape-l = Г-образная
 stair-shape-u = П-образная
 stair-shape-three-flight = П-образная, три марша
 stair-shape-spiral = Винтовая
+stair-shape-free = Свободная, марш за маршем
 stair-turn-left = Влево
 stair-turn-right = Вправо
 stair-build-solid = Сплошная (по засыпке)

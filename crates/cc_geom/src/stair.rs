@@ -260,6 +260,104 @@ pub struct StairGeom {
     pub check: StairCheck,
     /// Local plan: what the railing paths are rebuilt from.
     plan: Plan,
+    /// The flights of a free stair in the local frame.
+    legs: Vec<Leg>,
+    /// What a curved flight needs under the landing it rises to (world).
+    haunches: Vec<Flight>,
+}
+
+/// A flight of a free stair in the local frame, and the landing after it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Leg {
+    /// The middle of its first riser, and the way it starts.
+    origin: DVec2,
+    dir: DVec2,
+    treads: usize,
+    slot: usize,
+    /// How far it turns (radians, to the left) about a center at `radius`
+    /// from the walking line; 0 for a straight one.
+    bend: f64,
+    radius: f64,
+    after: Option<Corner>,
+}
+
+/// A landing of a free stair: how far it turns, its straight part along the
+/// flight arriving (its whole depth when it does not turn or comes back) and
+/// how far the next flight is when it comes back.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Corner {
+    turn: f64,
+    lead: f64,
+    beside: f64,
+}
+
+/// `v` turned `angle` to the left.
+fn turned(v: DVec2, angle: f64) -> DVec2 {
+    DVec2::from_angle(angle).rotate(v)
+}
+
+impl Leg {
+    /// The side it turns to: its left or its right.
+    fn side(&self) -> DVec2 {
+        self.dir.perp() * self.bend.signum()
+    }
+
+    /// The place `t` (0 to 1) along its walking line, `off` to its left, and
+    /// the way it goes there.
+    fn at(&self, t: f64, off: f64, g: f64) -> (DVec2, DVec2) {
+        if self.bend == 0.0 {
+            return (self.origin + self.dir * (t * self.treads as f64 * g) + self.dir.perp() * off, self.dir);
+        }
+        let center = self.origin + self.side() * self.radius;
+        let dir = turned(self.dir, self.bend * t);
+        (center + turned(self.origin - center, self.bend * t) + dir.perp() * off, dir)
+    }
+}
+
+impl Corner {
+    /// The inner side of a turn: 1 to the left, -1 to the right.
+    fn inner(&self) -> f64 {
+        if self.turn < 0.0 { -1.0 } else { 1.0 }
+    }
+
+    fn back(&self) -> bool {
+        self.turn.abs() > 3.0
+    }
+
+    /// Where the next flight starts and its way, from the end of the one
+    /// before at `pos` going `dir`, in a stair `w` wide.
+    fn next(&self, pos: DVec2, dir: DVec2, w: f64) -> (DVec2, DVec2) {
+        let inner = dir.perp() * self.inner();
+        if self.back() {
+            return (pos + inner * self.beside, -dir);
+        }
+        let way = turned(dir, self.turn);
+        if self.turn == 0.0 {
+            return (pos + dir * self.lead, way);
+        }
+        let pivot = pos + inner * (w / 2.0) + dir * self.lead;
+        (pivot - turned(inner, self.turn) * (w / 2.0), way)
+    }
+
+    /// The plan of the landing.
+    fn outline(&self, pos: DVec2, dir: DVec2, w: f64) -> Vec<DVec2> {
+        let (inner, hw) = (dir.perp() * self.inner(), w / 2.0);
+        let (a, b) = (pos - inner * hw, pos + inner * hw);
+        if self.back() {
+            let far = b + inner * self.beside;
+            return vec![a, a + dir * self.lead, far + dir * self.lead, far];
+        }
+        if self.turn == 0.0 {
+            return vec![a, a + dir * self.lead, b + dir * self.lead, b];
+        }
+        let corner = a + dir * (self.lead + w * (self.turn.abs() / 2.0).tan());
+        let pivot = b + dir * self.lead;
+        let mut out = vec![a, corner, pivot - turned(inner, self.turn) * w, pivot];
+        if self.lead > 1e-9 {
+            out.push(b);
+        }
+        out
+    }
 }
 
 /// The local layout, kept for railing paths.
@@ -301,7 +399,43 @@ fn number_spot(st: &StairStep) -> Option<(DVec2, DVec2)> {
     [center + side, center - side, center].into_iter().find(|p| polygon::contains(&st.outline, *p)).map(|p| (p, up))
 }
 
+/// A flight of a free stair in plan (world), and the landing after it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StairRun {
+    /// The middle of its first riser, and the way it starts.
+    pub origin: DVec2,
+    pub dir: DVec2,
+    pub treads: usize,
+    /// How far it turns, radians counter-clockwise, about `center` (0: a
+    /// straight one, without).
+    pub bend: f64,
+    pub center: Option<DVec2>,
+    /// The outline of the landing after it.
+    pub landing: Option<Vec<DVec2>>,
+}
+
 impl StairGeom {
+    /// The flights of a free stair, one after another; none of the others.
+    pub fn runs(&self) -> Vec<StairRun> {
+        let g = self.tread;
+        self.legs
+            .iter()
+            .map(|leg| {
+                let (end, way) = leg.at(if leg.treads > 0 { 1.0 } else { 0.0 }, 0.0, g);
+                let outline = |c: Corner| c.outline(end, way, self.width).into_iter().map(|p| self.world(p)).collect();
+                let origin = self.world(leg.origin);
+                StairRun {
+                    origin,
+                    dir: self.world(leg.origin + leg.dir) - origin,
+                    treads: leg.treads,
+                    bend: leg.bend * self.sign(),
+                    center: (leg.bend != 0.0).then(|| self.world(leg.origin + leg.side() * leg.radius)),
+                    landing: leg.after.map(outline),
+                }
+            })
+            .collect()
+    }
+
     /// Plan length of the walking line.
     pub fn run(&self) -> f64 {
         self.walkline.windows(2).map(|w| w[0].truncate().distance(w[1].truncate())).sum()
@@ -351,6 +485,7 @@ impl StairGeom {
         let turn_side = (side == StairSide::Left) == (self.sign() > 0.0);
         let local = match self.layout.shape {
             StairShape::Spiral => self.spiral_rail(turn_side, inset),
+            StairShape::Free => self.free_rail(turn_side, inset),
             _ => self.flight_rail(turn_side, inset),
         };
         let mut out: Vec<DVec3> = Vec::with_capacity(local.len());
@@ -379,7 +514,7 @@ impl StairGeom {
         };
         let a0 = first as f64 * g;
         match self.layout.shape {
-            StairShape::Straight | StairShape::Spiral => {
+            StairShape::Straight | StairShape::Spiral | StairShape::Free => {
                 flight(&mut pts, DVec2::ZERO, DVec2::X, first, 0, side * o);
                 pts.push((DVec2::new(a0, side * o), self.top));
             }
@@ -487,6 +622,47 @@ impl StairGeom {
         pts
     }
 
+    /// Along one side of the flights of a free stair: their nosings, and
+    /// round the corners of the landings between them.
+    fn free_rail(&self, turn_side: bool, e: f64) -> Vec<(DVec2, f64)> {
+        let (g, w) = (self.tread, self.width);
+        let off = (w / 2.0 - e) * if turn_side { 1.0 } else { -1.0 };
+        let mut pts: Vec<(DVec2, f64)> = Vec::new();
+        for (i, leg) in self.legs.iter().enumerate() {
+            let n = leg.treads.max(1) as f64;
+            for j in 0..leg.treads {
+                pts.push((leg.at(j as f64 / n, off, g).0, self.slot_z(leg.slot + j)));
+            }
+            let (end, dir) = leg.at(if leg.treads > 0 { 1.0 } else { 0.0 }, off, g);
+            if i + 1 == self.legs.len() {
+                pts.push((end, self.top));
+            }
+            let Some(c) = leg.after else { continue };
+            let z = self.slot_z(leg.slot + leg.treads);
+            let pos = end - dir.perp() * off;
+            let (next, way) = c.next(pos, dir, w);
+            let go = next + way.perp() * off;
+            pts.push((end, z));
+            if c.back() {
+                let deep = if off * c.inner() > 0.0 { e } else { c.lead - e };
+                pts.push((end + dir * deep, z));
+                pts.push((go + dir * deep, z));
+            } else if c.turn != 0.0 {
+                // Where the two lines meet.
+                let t = (go - end).perp_dot(way) / dir.perp_dot(way);
+                if t < 1e-6 {
+                    pts.pop();
+                }
+                pts.push((end + dir * t, z));
+            }
+            let (from, _) = *pts.last().unwrap_or(&(end, z));
+            if (go - from).dot(way) > g {
+                pts.push((go - way * g, z));
+            }
+        }
+        pts
+    }
+
     fn spiral_rail(&self, turn_side: bool, e: f64) -> Vec<(DVec2, f64)> {
         let Some(sp) = self.local_spiral() else { return Vec::new() };
         let r = if turn_side { sp.inner + e } else { sp.outer - e };
@@ -533,6 +709,11 @@ impl StairGeom {
                 let soffit = n.z < -1e-3 && n.z > -0.9999;
                 face.smooth |= side || soffit;
             }
+        } else if self.legs.iter().any(|l| l.bend != 0.0) {
+            // The twisted soffit of a curved flight, in triangles.
+            for face in solid.faces.iter_mut().skip(first) {
+                face.smooth |= face.normal.z < -1e-3 && face.normal.z > -0.9999 && face.verts.len() == 3;
+            }
         }
     }
 
@@ -568,7 +749,7 @@ impl StairGeom {
                 // the inner corners of the steps; landings are slabs. Each
                 // straight flight is one block from its profile.
                 let waist = build.waist * slope;
-                for f in &self.flights {
+                for f in self.flights.iter().chain(&self.haunches) {
                     s.push(self.flight_solid(f, Some(build.waist)));
                 }
                 for st in self.steps.iter().filter(|st| st.kind != StepKind::Tread) {
@@ -594,8 +775,8 @@ impl StairGeom {
         let (g, h) = (self.tread, self.riser);
         let n = f.treads;
         let len = n as f64 * g;
-        let last = f.z0 + (n.saturating_sub(1)) as f64 * h;
-        let mut top: Vec<(f64, f64)> = vec![(0.0, f.floor)];
+        let last = f.z0 + n as f64 * h - h;
+        let mut top: Vec<(f64, f64)> = if n > 0 { vec![(0.0, f.floor)] } else { Vec::new() };
         for i in 0..n {
             let z = f.z0 + i as f64 * h;
             top.push((i as f64 * g, z));
@@ -633,7 +814,7 @@ impl StairGeom {
                         bottom.push((foot, low));
                     }
                 }
-                bottom.push((0.0, low));
+                bottom.push((0.0, if n > 0 { low } else { at(0.0) }));
             }
         }
         let mut profile = top;
@@ -944,14 +1125,14 @@ pub fn layout_stair(
     // Slots of the corners: one landing or the winders, two landings on a
     // three-flight stair (fewer if there are not enough treads).
     let corner = match layout.shape {
-        StairShape::Straight | StairShape::Spiral => 0,
+        StairShape::Straight | StairShape::Spiral | StairShape::Free => 0,
         StairShape::LShaped if layout.winders >= 2 => (layout.winders as usize).min(slots),
         StairShape::ThreeFlight => slots.min(2),
         _ => usize::from(slots >= 1),
     };
     let treads = slots - corner;
     let first = match layout.shape {
-        StairShape::Straight | StairShape::Spiral => slots,
+        StairShape::Straight | StairShape::Spiral | StairShape::Free => slots,
         _ if layout.split > 0 => (layout.split as usize).saturating_sub(1).min(treads),
         StairShape::ThreeFlight => treads / 3,
         _ => treads / 2,
@@ -968,6 +1149,11 @@ pub fn layout_stair(
     let plan = Plan { first, corner, middle, second, landing };
     let landing_check = match layout.shape {
         StairShape::StraightLanding | StairShape::UShaped if corner == 1 => Some((landing, width)),
+        StairShape::Free => {
+            let legs = layout.legs.counted(risers);
+            let flat = legs[..legs.len().saturating_sub(1)].iter().filter(|l| !l.joined && l.landing > 1e-3);
+            flat.map(|l| l.landing).reduce(f64::min).map(|d| (d, width))
+        }
         _ => None,
     };
     let mut geom = StairGeom {
@@ -989,9 +1175,20 @@ pub fn layout_stair(
         parts: Vec::new(),
         check: StairCheck::new(risers, riser, g, max_riser, rules, landing_check),
         plan,
+        legs: Vec::new(),
+        haunches: Vec::new(),
     };
-    let mut b =
-        Builder { geom: &geom, steps: Vec::new(), flights: Vec::new(), landings: Vec::new(), parts: Vec::new() };
+    if layout.shape == StairShape::Free {
+        geom.legs = free_legs(&geom);
+    }
+    let mut b = Builder {
+        geom: &geom,
+        steps: Vec::new(),
+        flights: Vec::new(),
+        landings: Vec::new(),
+        parts: Vec::new(),
+        haunches: Vec::new(),
+    };
     let a0 = first as f64 * g;
     let mut walk: Vec<(DVec2, f64)> = vec![(DVec2::ZERO, base)];
     match layout.shape {
@@ -1066,13 +1263,14 @@ pub fn layout_stair(
         StairShape::Spiral => {
             b.spiral(slots);
         }
+        StairShape::Free => walk = b.free(),
     }
-    let (steps, mut flights, landings, parts) = (b.steps, b.flights, b.landings, b.parts);
+    let (steps, mut flights, landings, parts, haunches) = (b.steps, b.flights, b.landings, b.parts, b.haunches);
     // The first flight of a stair with a landing rises to it.
     let ahead = match layout.shape {
         StairShape::StraightLanding | StairShape::UShaped => landing,
         StairShape::LShaped | StairShape::ThreeFlight => width,
-        StairShape::Straight | StairShape::Spiral => 0.0,
+        StairShape::Straight | StairShape::Spiral | StairShape::Free => 0.0,
     };
     if corner == 1
         && first > 0
@@ -1094,7 +1292,7 @@ pub fn layout_stair(
         StairShape::LShaped => Some(DVec2::new(a0 + hw, hw + second as f64 * g)),
         StairShape::UShaped => Some(DVec2::new(a0 - second as f64 * g, width + layout.gap)),
         StairShape::ThreeFlight => Some(DVec2::new(a0 - second as f64 * g, width + middle as f64 * g)),
-        StairShape::Spiral => None,
+        StairShape::Spiral | StairShape::Free => None,
     };
     match end {
         Some(end) => walk.push((end, top)),
@@ -1130,13 +1328,12 @@ pub fn layout_stair(
             ..st
         })
         .collect();
-    geom.flights = flights
-        .into_iter()
-        .map(|f| {
-            let (o, d) = (world(f.origin), world(f.origin + f.dir) - world(f.origin));
-            Flight { origin: o, dir: d, left: d.perp(), ..f }
-        })
-        .collect();
+    let placed = |f: Flight| {
+        let (o, d) = (world(f.origin), world(f.origin + f.dir) - world(f.origin));
+        Flight { origin: o, dir: d, left: d.perp(), ..f }
+    };
+    geom.flights = flights.into_iter().map(placed).collect();
+    geom.haunches = haunches.into_iter().map(placed).collect();
     geom.landings = landings
         .into_iter()
         .map(|l| {
@@ -1154,6 +1351,48 @@ pub fn layout_stair(
     geom
 }
 
+/// The flights of a free stair set out one after another.
+fn free_legs(geom: &StairGeom) -> Vec<Leg> {
+    let (g, w) = (geom.tread.max(1e-6), geom.width);
+    let legs = geom.layout.legs.counted(geom.risers);
+    let (mut pos, mut dir, mut slot) = (DVec2::ZERO, DVec2::X, 0);
+    let mut out = Vec::with_capacity(legs.len());
+    for (i, leg) in legs.iter().enumerate() {
+        let last = i + 1 == legs.len();
+        let landed = !last && !leg.joined;
+        let treads = (leg.risers as usize).saturating_sub(usize::from(landed || last));
+        let bend = if treads > 0 { leg.bend.to_radians() } else { 0.0 };
+        // Its inner edge stays off the center: a flight that turns too fast turns less.
+        let run = treads as f64 * g;
+        let least = w / 2.0 + 0.05;
+        let bend = if bend.abs() < 1e-3 { 0.0 } else { bend.signum() * bend.abs().min(run / least) };
+        let turn = leg.turn.to_radians();
+        let after = landed.then(|| {
+            let deep = if leg.landing > 1e-3 { leg.landing } else { w };
+            let folds = turn != 0.0 && turn.abs() < 3.0;
+            // What the corner itself takes of the depth; one that is not square has room before it for the soffit.
+            let lead = if folds {
+                let room = if (turn.abs() - FRAC_PI_2).abs() < 1e-6 { 0.0 } else { 0.4 };
+                (deep - w * (turn.abs() / 2.0).tan()).max(room)
+            } else {
+                deep
+            };
+            Corner { turn, lead, beside: w + geom.layout.gap }
+        });
+        let radius = if bend == 0.0 { 0.0 } else { run / bend.abs() };
+        let it = Leg { origin: pos, dir, treads, slot, bend, radius, after };
+        out.push(it);
+        if treads > 0 {
+            (pos, dir) = it.at(1.0, 0.0, g);
+        }
+        if let Some(c) = after {
+            (pos, dir) = c.next(pos, dir, w);
+        }
+        slot += treads + usize::from(landed);
+    }
+    out
+}
+
 fn rect(a0: f64, a1: f64, b0: f64, b1: f64) -> Vec<DVec2> {
     vec![DVec2::new(a0, b0), DVec2::new(a1, b0), DVec2::new(a1, b1), DVec2::new(a0, b1)]
 }
@@ -1165,6 +1404,7 @@ struct Builder<'a> {
     flights: Vec<Flight>,
     landings: Vec<StairLanding>,
     parts: Vec<Vec<DVec2>>,
+    haunches: Vec<Flight>,
 }
 
 impl Builder<'_> {
@@ -1278,6 +1518,103 @@ impl Builder<'_> {
             });
         }
         self.parts.push(rect(a0, a0 + w, -hw, hw));
+    }
+
+    /// The flights and landings of a free stair; its walking line.
+    fn free(&mut self) -> Vec<(DVec2, f64)> {
+        let (g, w) = (self.geom.tread, self.geom.width);
+        let hw = w / 2.0;
+        let mut walk = vec![(DVec2::ZERO, self.geom.base)];
+        for leg in &self.geom.legs {
+            let floor = self.z(leg.slot) - self.geom.riser;
+            if leg.bend == 0.0 {
+                self.flight(leg.origin, leg.dir, leg.treads, leg.slot);
+            } else {
+                self.curved(leg);
+            }
+            let n = leg.treads;
+            let (end, dir) = leg.at(if n > 0 { 1.0 } else { 0.0 }, 0.0, g);
+            let marks = if leg.bend == 0.0 { 1 } else { ((leg.bend.abs() * ARC_STEPS).ceil() as usize).clamp(1, 400) };
+            let high = floor + n as f64 * self.geom.riser;
+            let arrives = if leg.after.is_some() { high + self.geom.riser } else { high };
+            for k in 1..=marks {
+                let t = k as f64 / marks as f64;
+                walk.push((leg.at(t, 0.0, g).0, floor + (arrives - floor) * t));
+            }
+            let Some(c) = leg.after else { continue };
+            let slot = leg.slot + n;
+            let side = dir.perp() * hw;
+            let outline = c.outline(end, dir, w);
+            self.landing(outline, [end - side, end + side], slot);
+            let (next, way) = c.next(end, dir, w);
+            let inner = dir.perp() * c.inner();
+            let square = (c.turn.abs() - FRAC_PI_2).abs() < 1e-6;
+            let (center, half) = if c.back() {
+                (end + dir * (c.lead / 2.0) + inner * (c.beside / 2.0), DVec2::new(c.lead / 2.0, hw + c.beside / 2.0))
+            } else {
+                let deep = if square { c.lead + w } else { c.lead };
+                (end + dir * (deep / 2.0), DVec2::new(deep / 2.0, hw))
+            };
+            // Only what meets square has beams and posts of its own.
+            if c.turn == 0.0 || c.back() || square {
+                self.frame(center, dir, half, slot, end, next, way);
+            }
+            let ahead = if square { c.lead + w } else { c.lead };
+            if leg.bend == 0.0 && n > 0 {
+                if let Some(f) = self.flights.last_mut() {
+                    f.landing_ahead = ahead;
+                }
+            } else if n > 0 {
+                let z0 = self.z(slot);
+                let floor = z0 - self.geom.riser;
+                let left = dir.perp();
+                self.haunches.push(Flight { origin: end, dir, left, treads: 0, z0, floor, landing_ahead: ahead });
+            }
+            let z = self.z(slot);
+            let middle = if c.turn == 0.0 { end } else { center };
+            if c.back() {
+                let over = dir * (c.lead / 2.0);
+                walk.extend([(end + over, z), (next + over, z)]);
+            } else if middle != end {
+                // Where the two lines of walk meet.
+                let t = (next - end).perp_dot(way) / dir.perp_dot(way);
+                walk.push((end + dir * t, z));
+            }
+            walk.push((next, z));
+        }
+        if let Some(last) = walk.last_mut() {
+            last.1 = self.geom.top;
+        }
+        walk
+    }
+
+    /// The treads of a flight that turns about a center.
+    fn curved(&mut self, leg: &Leg) {
+        let (g, hw) = (self.geom.tread, self.geom.width / 2.0);
+        let count = leg.treads as f64;
+        let n = ((leg.bend.abs() / count * ARC_STEPS).ceil() as usize).clamp(1, 64);
+        // Out on the side away from the center, and back along the other.
+        let out = -hw * leg.bend.signum();
+        let ring = |t0: f64, t1: f64, n: usize| {
+            let at = move |k: usize| k as f64 / n as f64;
+            let mut pts: Vec<(DVec2, f64)> =
+                (0..=n).map(|k| (leg.at(t0 + (t1 - t0) * at(k), out, g).0, at(k))).collect();
+            pts.extend((0..=n).rev().map(|k| (leg.at(t0 + (t1 - t0) * at(k), -out, g).0, at(k))));
+            pts
+        };
+        for i in 0..leg.treads {
+            let (outline, along) = ring(i as f64 / count, (i + 1) as f64 / count, n).into_iter().unzip();
+            let t = i as f64 / count;
+            self.steps.push(StairStep {
+                outline,
+                along,
+                front: [leg.at(t, out, g).0, leg.at(t, -out, g).0],
+                z: self.z(leg.slot + i),
+                kind: StepKind::Winder,
+            });
+        }
+        let m = ((leg.bend.abs() * ARC_STEPS).ceil() as usize).clamp(1, 256);
+        self.parts.push(ring(0.0, 1.0, m).into_iter().map(|p| p.0).collect());
     }
 
     /// `count` treads around the spiral's center.
@@ -1991,6 +2328,51 @@ mod tests {
         // Far less than the steps filled down to the floor.
         let filled: f64 = g.steps.iter().map(|s| polygon::area(&s.outline) * s.z).sum();
         assert!(solid < 0.3 * filled, "{solid} vs {filled}");
+    }
+
+    #[test]
+    fn a_free_stair_is_its_flights_one_after_another() {
+        let legs = |legs: Vec<cc_core::StairLeg>| StairLayout {
+            shape: StairShape::Free,
+            gap: 0.2,
+            legs: legs.try_into().expect("legs"),
+            ..Default::default()
+        };
+        let leg = |risers, turn| cc_core::StairLeg { risers, turn, ..Default::default() };
+        let cast = StairBuild { construction: StairConstruction::CastInPlace, ..Default::default() };
+        // Half turns always to one side: the third flight is over the first.
+        let g = geom(legs(vec![leg(0, 180.0), leg(0, 180.0), leg(0, 0.0)]), 5.1);
+        assert_eq!(g.flights.len(), 3);
+        assert_eq!(g.landings.len(), 2);
+        assert!(g.flights[2].origin.y.abs() < 1e-9 && g.flights[2].dir.x > 0.99);
+        assert_eq!(g.steps.len() + 1, g.risers);
+        assert!((g.walkline.last().expect("walk").z - 5.1).abs() < 1e-9);
+        // As an L with a landing, whatever way it is told.
+        let same = geom(StairLayout { shape: StairShape::LShaped, split: 9, ..Default::default() }, 3.0);
+        let g = geom(legs(vec![leg(9, 90.0), leg(0, 0.0)]), 3.0);
+        assert!((volume(&g, &cast) - volume(&same, &cast)).abs() < 1e-9);
+        for side in [StairSide::Left, StairSide::Right] {
+            let (a, b) = (g.railing_path(side, 0.05), same.railing_path(side, 0.05));
+            assert!(a.first().zip(b.first()).is_some_and(|(p, q)| p.distance(*q) < 1e-9));
+            assert!(a.last().zip(b.last()).is_some_and(|(p, q)| p.distance(*q) < 1e-9));
+        }
+        // A flight turned a quarter about its center, straight on into the next.
+        let bent = cc_core::StairLeg { risers: 8, bend: 90.0, joined: true, ..Default::default() };
+        let g = geom(legs(vec![bent, leg(0, 0.0)]), 3.0);
+        assert_eq!(g.landings.len(), 0);
+        assert_eq!(g.steps.len() + 1, g.risers);
+        assert!(g.flights[0].dir.y > 0.999);
+        assert!(volume(&g, &cast) > 0.3);
+        // A corner that is not square, and a landing after a curved flight.
+        let g = geom(
+            legs(vec![leg(8, 45.0), cc_core::StairLeg { risers: 5, bend: -60.0, ..Default::default() }, leg(0, 0.0)]),
+            3.4,
+        );
+        assert!(volume(&g, &cast) > 0.3);
+        assert_eq!(g.haunches.len(), 1);
+        assert!(g.railing_path(StairSide::Left, 0.05).len() > 10);
+        let wrong: Result<cc_core::StairLegs, _> = vec![leg(3, 150.0)].try_into();
+        assert!(wrong.is_err());
     }
 
     #[test]

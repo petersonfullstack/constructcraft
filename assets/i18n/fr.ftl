@@ -2372,6 +2372,7 @@ stair-shape-l = En L (quart tournant)
 stair-shape-u = En U (demi-tour)
 stair-shape-three-flight = En U à trois volées
 stair-shape-spiral = Hélicoïdal
+stair-shape-free = Libre, volée par volée
 stair-turn-left = À gauche
 stair-turn-right = À droite
 stair-build-solid = Massif (sur remblai)

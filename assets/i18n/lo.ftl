@@ -2374,6 +2374,7 @@ stair-shape-l = ຮູບ L
 stair-shape-u = ຮູບ U
 stair-shape-three-flight = ຮູບ U ສາມຊ່ວງ
 stair-shape-spiral = ກ້ຽວວຽນ
+stair-shape-free = ອິດສະຫຼະ
 stair-turn-left = ລ້ຽວຊ້າຍ
 stair-turn-right = ລ້ຽວຂວາ
 stair-build-solid = ທຶບ (ເທິງດິນຖົມ)

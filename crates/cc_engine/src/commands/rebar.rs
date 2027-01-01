@@ -186,8 +186,7 @@ pub(super) fn part_arg(name: &str, fits: bool) -> Result<cc_core::BarPart> {
     if !fits {
         return Err(EngineError::invalid("`part` goes with the `perimeter` bars of a column"));
     }
-    cc_core::BarPart::named(name)
-        .ok_or_else(|| EngineError::invalid("`part` must be `all`, `corners` or `between`"))
+    cc_core::BarPart::named(name).ok_or_else(|| EngineError::invalid("`part` must be `all`, `corners` or `between`"))
 }
 
 /// Check the faces a column's ties are limited to (`RebarLayout::Ties`'

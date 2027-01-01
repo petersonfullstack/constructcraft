@@ -311,7 +311,8 @@ fn drawings_say_what_is_not_checked() {
 fn a_connection_that_was_checked_says_so_till_it_changes() {
     let mut s = Session::default();
     let (columns, beam) = portal(&mut s);
-    let one = run(&mut s, "connections_create", json!({"kind": "clip_angle", "members": [beam], "params": {"rows": 3}}));
+    let one =
+        run(&mut s, "connections_create", json!({"kind": "clip_angle", "members": [beam], "params": {"rows": 3}}));
     let made = ids(&one["created"]);
     let views = ids(&run(&mut s, "steel_drawings_create", json!({"what": ["joints"]}))["views"]);
     let says = |s: &mut Session, what: &str| views.iter().any(|v| texts(s, *v).iter().any(|t| t.contains(what)));

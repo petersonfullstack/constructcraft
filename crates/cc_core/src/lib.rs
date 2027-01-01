@@ -138,9 +138,9 @@ pub use detail_component::DetailComponent;
 pub use dim_refs::{DimRef, Projection, RefAnchor, RefHeight, RefTarget};
 pub use document::{Document, EditCtx, ElementChanges, HistoryMark, Transaction};
 pub use element::{
-    AnchorHook, Anchorage, BarEnd, BarFace, BaseSupport, Beam, BeamDepths, BeamLateral, BeamVertical, Ceiling, Column,
-    Component, Dimension, DimensionKind, Element, ElementKind, FaceBars, Floor, Foundation, FoundationShape, Grid,
-    Hosted, Leader, LeaderSymbol, LocationLine, BarPart, Railing, Ramp, Rebar, RebarLayout, Roof, RoofShape, Room,
+    AnchorHook, Anchorage, BarEnd, BarFace, BarPart, BaseSupport, Beam, BeamDepths, BeamLateral, BeamVertical, Ceiling,
+    Column, Component, Dimension, DimensionKind, Element, ElementKind, FaceBars, Floor, Foundation, FoundationShape,
+    Grid, Hosted, Leader, LeaderSymbol, LocationLine, Railing, Ramp, Rebar, RebarLayout, Roof, RoofShape, Room,
     RoomSeparator, ShapedRebar, SpacingZone, Splice, Stagger, Stair, StirrupHooks, TextNote, Wall, WallSide, WallTop,
     pile_bars, slab_bars, wall_bars,
 };
@@ -184,8 +184,8 @@ pub use schedule::{
 pub use section_props::SectionProperties;
 pub use slab::{SlabFiller, SlabKind, SlabSystem};
 pub use stair::{
-    LandingBeams, LandingPosts, PostAt, StairBuild, StairCheck, StairConstruction, StairIssue, StairLayout,
-    StairRailing, StairRules, StairShape, StairSide, Stringers, TreadRule, Turn, stair_steps,
+    LandingBeams, LandingPosts, PostAt, StairBuild, StairCheck, StairConstruction, StairIssue, StairLayout, StairLeg,
+    StairLegs, StairRailing, StairRules, StairShape, StairSide, Stringers, TreadRule, Turn, stair_steps,
 };
 pub use structural_material::StructuralMaterial;
 pub use structural_profile::{ProfileDef, ProfileMaterial, ProfileShape, SectionOutline};

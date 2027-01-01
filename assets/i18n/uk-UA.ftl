@@ -2373,6 +2373,7 @@ stair-shape-l = Г-подібні
 stair-shape-u = П-подібні
 stair-shape-three-flight = П-подібні, три марші
 stair-shape-spiral = Гвинтові
+stair-shape-free = Вільні, марш за маршем
 stair-turn-left = Ліворуч
 stair-turn-right = Праворуч
 stair-build-solid = Суцільні (на ґрунті)

@@ -1541,6 +1541,7 @@ impl<'a> Exporter<'a> {
                         cc_core::StairShape::UShaped => "HALF_TURN_STAIR",
                         cc_core::StairShape::ThreeFlight => "TWO_QUARTER_TURN_STAIR",
                         cc_core::StairShape::Spiral => "SPIRAL_STAIR",
+                        cc_core::StairShape::Free => "NOTDEFINED",
                     };
                     StructureProduct {
                         props: Some(("Pset_StairCommon", props)),

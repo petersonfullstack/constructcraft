@@ -80,7 +80,7 @@ pub use ramp::{RampGeom, RampPiece, ramp_geom};
 pub use rooms::{BoundaryEdge, RoomArrangement, boundary_edges, outer_boundary, room_boundary};
 pub use solid::{Face, Look, Ray, Solid, join_pieces, plane_axes};
 pub use stair::{
-    Flight, LandingRect, Pieces, StairGeom, StairLanding, StairStep, StepKind, add_railing, railing_length,
+    Flight, LandingRect, Pieces, StairGeom, StairLanding, StairRun, StairStep, StepKind, add_railing, railing_length,
     railing_path, railing_pieces, stair_geom,
 };
 pub use strip::StripArc;

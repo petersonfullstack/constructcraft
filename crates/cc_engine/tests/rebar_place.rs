@@ -114,6 +114,17 @@ fn a_part_of_a_slab_is_reinforced() {
     // Cut at the slab's cover, bent there and straight inside.
     let low = bars(&mut s, ids[1]);
     assert_eq!((low.len(), low[0].points.len()), (5, 3));
+    // Bent at the two ends of a part, each as long as it is told.
+    let two = place(
+        &mut s,
+        json!([{"host": slab, "layout": "slab_bottom", "spacing": 0.2, "cover": 0.02, "edge_hook": 0.05,
+            "edge_hook_far": 0.10, "past_edge": true, "region": [[3, 2], [5, 2], [5, 3], [3, 3]]}]),
+    );
+    let bent = bars(&mut s, two[0]);
+    let legs = |b: &Bar| (b.points[1].z - b.points[0].z, b.points[3].z - b.points[2].z);
+    assert!(
+        bent.iter().all(|b| b.points.len() == 4 && (legs(b).0 + 0.05).abs() < 1e-9 && (legs(b).1 - 0.10).abs() < 1e-9)
+    );
     // The part goes with the slab.
     run(&mut s, "elements_move", json!({"ids": [slab], "delta": [10.0, 0.0]}));
     assert!(bars(&mut s, ids[0]).iter().all(|b| b.points.iter().all(|p| p.x > 12.99)));
@@ -156,7 +167,10 @@ fn side_bars_bend_across_the_beam_at_their_ends() {
         assert_eq!(bar.points.len(), 3);
         let (tip, corner) = (bar.points[0], bar.points[1]);
         assert!((tip.z - corner.z).abs() < 1e-9 && (tip.x - corner.x).abs() < 1e-9);
-        assert!((corner.y.abs() - tip.y.abs() * tip.y.signum() * corner.y.signum() - 0.10).abs() < 1e-9, "{tip} {corner}");
+        assert!(
+            (corner.y.abs() - tip.y.abs() * tip.y.signum() * corner.y.signum() - 0.10).abs() < 1e-9,
+            "{tip} {corner}"
+        );
         assert!((bar.length() - 5.07).abs() < 1e-9);
     }
 }

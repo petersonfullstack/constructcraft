@@ -2372,6 +2372,7 @@ stair-shape-l = A L
 stair-shape-u = A U
 stair-shape-three-flight = A U a tre rampe
 stair-shape-spiral = A chiocciola / elicoidale
+stair-shape-free = Libera, rampa per rampa
 stair-turn-left = A sinistra
 stair-turn-right = A destra
 stair-build-solid = Piena (su riempimento)
