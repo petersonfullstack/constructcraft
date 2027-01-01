@@ -90,6 +90,9 @@ pub struct PlacedSet {
     /// Columns: the bars on each face, as in `rebar_create`.
     #[serde(default)]
     pub faces: Option<Vec<u32>>,
+    /// Columns: which of the bars around the section the set has, as in `rebar_create`.
+    #[serde(default)]
+    pub part: Option<String>,
     /// Beams: vertical legs of the stirrups, an even number (default 2).
     #[serde(default)]
     pub stirrup_legs: Option<u32>,
@@ -277,8 +280,16 @@ impl PlacedSet {
         }
         let faces = super::rebar::face_bars(p, id, self.faces.as_deref(), None)?;
         let cover = finite(self.cover.unwrap_or(p.defaults().rebar[0]), "cover")?.max(0.0);
+        let part = match self.part.as_deref() {
+            None => cc_core::BarPart::All,
+            Some(name) => super::rebar::part_arg(
+                name,
+                host == Host::Column && matches!(layout, RebarLayout::Longitudinal { .. }),
+            )?,
+        };
         let set = Rebar {
             legs,
+            part,
             faces,
             partition: super::rebar::partition_arg(self.partition.as_deref())?,
             placement: Some(placement),

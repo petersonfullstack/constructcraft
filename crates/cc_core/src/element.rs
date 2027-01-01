@@ -1758,6 +1758,42 @@ impl StirrupHooks {
     }
 }
 
+/// Which of the bars around a column's section a set has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BarPart {
+    #[default]
+    All,
+    /// Those at the corners of the section.
+    Corners,
+    /// Those between the corners.
+    Between,
+}
+
+impl BarPart {
+    pub fn is_all(&self) -> bool {
+        *self == Self::All
+    }
+
+    /// Whether the set has a bar that stands at a `corner`, or between them.
+    pub fn has(&self, corner: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Corners => corner,
+            Self::Between => !corner,
+        }
+    }
+
+    /// By the name commands give it.
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "all" => Some(Self::All),
+            "corners" => Some(Self::Corners),
+            "between" => Some(Self::Between),
+            _ => None,
+        }
+    }
+}
+
 /// How a set of bars is laid out in its host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum RebarLayout {
@@ -2489,6 +2525,11 @@ pub struct Rebar {
     /// instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchorage: Option<Anchorage>,
+    /// Which of the bars around a column's section the set has: those at its
+    /// corners and those between them may be two sets of their own, each with
+    /// its diameter, its laps and its cover.
+    #[serde(default, skip_serializing_if = "BarPart::is_all")]
+    pub part: BarPart,
     /// A column's stirrups as several closed rectangles that overlap, one
     /// around each of the rectangles a section with only square corners is
     /// made of (two in an L or a T, three in a U), instead of one stirrup
@@ -2548,6 +2589,7 @@ impl Rebar {
             faces: Vec::new(),
             lap_at_joins: false,
             anchorage: None,
+            part: BarPart::All,
             overlapping: false,
             legs: two_legs(),
             lifts: Vec::new(),

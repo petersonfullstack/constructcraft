@@ -208,6 +208,30 @@ fn cross_ties_link_the_bars_between_the_corners() {
     assert_eq!(r.bars.iter().filter(|b| close(b.points[0].z, z0)).count(), 2);
 }
 
+/// The corners of a column with one diameter and what stands between them with another: each
+/// set has its own bars, the ties hook around the second, and both lap into the column above.
+#[test]
+fn corner_bars_and_those_between_them_are_two_sets() {
+    let mut s = Session::default();
+    let column = id(&run(&mut s, "column_create", json!({"position": [0, 0]})));
+    let set = |s: &mut Session, part: &str, d: f64| {
+        let placed = json!({"sets": [{"host": column.0, "layout": "perimeter", "faces": [3, 4, 3, 4],
+                                      "diameter": d, "part": part}]});
+        let made = run(s, "rebar_place", placed);
+        ElementId(made["ids"][0].as_u64().unwrap())
+    };
+    let (corners, between) = (set(&mut s, "corners", 0.02), set(&mut s, "between", 0.0125));
+    let ties = id(&run(&mut s, "rebar_create", json!({"host": column.0, "layout": "ties", "spacing": 0.3})));
+    let all = s.geom().rebar.clone();
+    assert_eq!((all[&corners].count(), all[&between].count()), (4, 6));
+    let (far, near) = (plan(&mut s, corners), plan(&mut s, between));
+    assert!(near.iter().all(|p| far.iter().all(|q| p.distance(*q) > 0.02)));
+    let z0 = all[&ties].bars[0].points[0].z;
+    assert_eq!(all[&ties].bars.iter().filter(|b| close(b.points[0].z, z0)).count(), 3);
+    let bad = json!({"host": column.0, "layout": "stirrups", "part": "corners"});
+    assert_eq!(fails(&mut s, "rebar_create", bad), ErrorCode::InvalidArguments);
+}
+
 #[test]
 fn cross_ties_can_be_limited_to_some_faces() {
     let mut s = Session::default();

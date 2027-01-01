@@ -181,6 +181,15 @@ fn tie_bars(p: &Project, host: ElementId, list: Option<&[u32]>) -> Result<Vec<u3
     Ok(bars)
 }
 
+/// Which bars around a column's section a set has, by name.
+pub(super) fn part_arg(name: &str, fits: bool) -> Result<cc_core::BarPart> {
+    if !fits {
+        return Err(EngineError::invalid("`part` goes with the `perimeter` bars of a column"));
+    }
+    cc_core::BarPart::named(name)
+        .ok_or_else(|| EngineError::invalid("`part` must be `all`, `corners` or `between`"))
+}
+
 /// Check the faces a column's ties are limited to (`RebarLayout::Ties`'
 /// `faces`): a column with a section, at least one face, each within its
 /// section's faces (`rebar_create` and `element_set` alike).
@@ -401,6 +410,11 @@ pub struct RebarCreate {
     /// short of it where none does.
     #[serde(default)]
     pub lap_at_joins: Option<bool>,
+    /// Columns, `perimeter`: which of the bars around the section the set has, `corners`,
+    /// `between` (the others) or `all` (default). Two sets, one of each, may have bars of two
+    /// diameters; `count` and `faces` count all the bars in both.
+    #[serde(default)]
+    pub part: Option<String>,
     /// Beams, `top`, `bottom` and `sides`: anchor the bars into the columns, pile caps and
     /// beams that carry the beam's ends: `true` for 40 bar diameters past the support's near face, or the
     /// anchorage length in bar diameters, 10 to 100 (default false: the bars stop the cover short
@@ -633,6 +647,10 @@ impl Command for RebarCreate {
             (false, Some(splice)) => Some(staggered(splice, stagger)?),
         };
         let partition = partition_arg(self.partition.as_deref())?;
+        let part = match self.part.as_deref() {
+            None => cc_core::BarPart::All,
+            Some(name) => part_arg(name, !beam && matches!(layout, RebarLayout::Longitudinal { .. }))?,
+        };
         let set = |host| {
             let (layout, faces, lifts) = (layout.clone(), faces.clone(), lifts.clone());
             let partition = partition.clone();
@@ -641,6 +659,7 @@ impl Command for RebarCreate {
                 faces,
                 lap_at_joins,
                 anchorage,
+                part,
                 overlapping,
                 legs,
                 lifts,

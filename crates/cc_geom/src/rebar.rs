@@ -306,11 +306,13 @@ pub fn build_rebar(
             *s = s.max(d);
         }
     }
-    // The first longitudinal set of each host: its cross-ties hook around those bars.
+    // The first longitudinal set of each host that has bars between the corners: its
+    // cross-ties hook around those.
     let mut main: BTreeMap<ElementId, (&Rebar, f64)> = BTreeMap::new();
     for e in project.elements.values() {
         if let ElementKind::Rebar(r) = &e.kind
             && matches!(r.layout, RebarLayout::Longitudinal { .. })
+            && r.part.has(false)
             && let Some(d) = diameter(project, e)
         {
             main.entry(r.host).or_insert((r, d));
@@ -1324,6 +1326,14 @@ impl ColumnShape {
 
     /// The longitudinal bars of the set `r` (bars `d` thick inside ties `ds` thick).
     fn bars(&self, r: &Rebar, d: f64, ds: f64) -> Vec<FaceBar> {
+        let mut bars = self.all_bars(r, d, ds);
+        if !self.round {
+            bars.retain(|b| r.part.has(b.corner));
+        }
+        bars
+    }
+
+    fn all_bars(&self, r: &Rebar, d: f64, ds: f64) -> Vec<FaceBar> {
         let RebarLayout::Longitudinal { count, .. } = r.layout else { return Vec::new() };
         let inset = r.cover + ds + d / 2.0;
         let (w, depth) = self.size;
@@ -1600,7 +1610,7 @@ fn column_bars(
                     || faces::nearest_face(&sides, at).is_some_and(|i| faces.iter().any(|f| *f as usize == i))
             };
             // The lines the main bars stand on, to find the bar opposite.
-            let lines = match shape.round || (shape.boxed && set.faces.is_empty()) {
+            let lines = match shape.round || (shape.boxed && set.faces.is_empty() && set.part.is_all()) {
                 true => faces::outline_faces(&bars.iter().filter(|b| b.corner).map(|b| b.at).collect::<Vec<_>>(), 0.0),
                 false => shape.faces(set.cover + ds + dm / 2.0),
             };
