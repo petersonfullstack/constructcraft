@@ -381,6 +381,9 @@ pub struct PileCapTypeCreate {
     /// Distance between neighboring piles' axes, meters (default: three pile sizes).
     #[serde(default)]
     pub spacing: Option<f64>,
+    /// From one line of a `grid` of piles to the next, meters (default: as `spacing`).
+    #[serde(default)]
+    pub row_spacing: Option<f64>,
     /// Distance from a pile's axis to the cap's edge, meters (default: one pile size).
     #[serde(default)]
     pub edge_distance: Option<f64>,
@@ -413,6 +416,7 @@ impl Command for PileCapTypeCreate {
         let cap = PileCap {
             layout,
             spacing: self.spacing.unwrap_or(3.0 * size),
+            row_spacing: self.row_spacing.filter(|_| matches!(layout, PileLayout::Grid { .. })),
             edge_distance: self.edge_distance.unwrap_or(size),
             pile_type: piles,
             pile_length: self.pile_length.unwrap_or(cc_core::pile::DEFAULT_PILE_LENGTH),

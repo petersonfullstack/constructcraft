@@ -438,6 +438,9 @@ pub struct PileCap {
     pub layout: PileLayout,
     /// Center-to-center distance between neighboring piles (unused on a circle).
     pub spacing: f64,
+    /// From one line of a grid of piles to the next (`None`: as `spacing`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row_spacing: Option<f64>,
     /// Distance from a pile's center to the cap's edge (on a circle: to the
     /// outer edge of a round cap; a ring has its width).
     pub edge_distance: f64,
@@ -456,6 +459,7 @@ impl Default for PileCap {
         Self {
             layout: PileLayout::Pair,
             spacing: 3.0 * DEFAULT_DIAMETER,
+            row_spacing: None,
             edge_distance: DEFAULT_DIAMETER,
             pile_type: None,
             pile_length: DEFAULT_PILE_LENGTH,
@@ -465,6 +469,11 @@ impl Default for PileCap {
 }
 
 impl PileCap {
+    /// From one line of a grid to the next.
+    fn between_rows(&self) -> f64 {
+        self.row_spacing.unwrap_or(self.spacing)
+    }
+
     /// Pile positions in the cap's frame, in layout order.
     pub fn positions(&self) -> Vec<DVec2> {
         let s = self.spacing;
@@ -492,8 +501,9 @@ impl PileCap {
             PileLayout::Hexagon { center } => ring_of(6, s, center),
             PileLayout::Grid { columns, rows } => {
                 let (n, m) = grid_size(columns, rows);
-                let at = |i: u32, n: u32| (f64::from(i) - f64::from(n - 1) / 2.0) * s;
-                (0..m).flat_map(|k| (0..n).map(move |i| DVec2::new(at(i, n), at(k, m)))).collect()
+                let t = self.between_rows();
+                let at = |i: u32, n: u32, s: f64| (f64::from(i) - f64::from(n - 1) / 2.0) * s;
+                (0..m).flat_map(|k| (0..n).map(move |i| DVec2::new(at(i, n, s), at(k, m, t)))).collect()
             }
             PileLayout::Circle { count, radius, .. } => {
                 let n = count.clamp(1, MAX_PILES);
@@ -529,7 +539,7 @@ impl PileCap {
             PileLayout::Hexagon { .. } => CapOutline::Polygon(around(6, s, e)),
             PileLayout::Grid { columns, rows } => {
                 let (n, m) = grid_size(columns, rows);
-                rect(f64::from(n - 1) * s / 2.0 + e, f64::from(m - 1) * s / 2.0 + e)
+                rect(f64::from(n - 1) * s / 2.0 + e, f64::from(m - 1) * self.between_rows() / 2.0 + e)
             }
             PileLayout::Triangle => {
                 // Half-planes every 60°: the cuts across the corners (along the
@@ -557,7 +567,8 @@ impl PileCap {
     /// can): piles apart, inside the cap, numbers within the limits.
     pub fn problem(&self, pile_size: f64) -> Option<String> {
         let in_range = |v: f64, lo: f64, hi: f64| v.is_finite() && (lo..=hi).contains(&v);
-        if !in_range(self.spacing, MIN_SPACING, MAX_SPACING) {
+        if !in_range(self.spacing, MIN_SPACING, MAX_SPACING) || !in_range(self.between_rows(), MIN_SPACING, MAX_SPACING)
+        {
             return Some(format!("the spacing must lie between {MIN_SPACING} and {MAX_SPACING} m"));
         }
         if !in_range(self.edge_distance, MIN_EDGE_DISTANCE, MAX_EDGE_DISTANCE) {
@@ -600,6 +611,7 @@ impl PileCap {
         // The middle of a pentagon is nearer to its corners than they are to one another.
         let nearest = match self.layout {
             PileLayout::Pentagon { center: true } => self.spacing * ring_radius(5),
+            PileLayout::Grid { .. } => self.spacing.min(self.between_rows()),
             _ => self.spacing,
         };
         let spaced = matches!(self.layout, PileLayout::Single | PileLayout::Circle { .. }) || nearest >= pile_size;
@@ -629,6 +641,9 @@ impl PileCap {
             + fix(&mut self.edge_distance, MIN_EDGE_DISTANCE, MAX_EDGE_DISTANCE, d.edge_distance)
             + fix(&mut self.pile_length, MIN_PILE_LENGTH, MAX_PILE_LENGTH, d.pile_length)
             + fix(&mut self.embedment, 0.0, MAX_EMBEDMENT, d.embedment);
+        if let Some(t) = &mut self.row_spacing {
+            repairs += fix(t, MIN_SPACING, MAX_SPACING, d.spacing);
+        }
         match &mut self.layout {
             PileLayout::Line { count } => {
                 let c = (*count).clamp(2, MAX_PILES);
@@ -851,6 +866,12 @@ mod tests {
         assert!(close(square[2], DVec2::new(0.6, 0.6)));
         let line = cap(PileLayout::Line { count: 3 }).positions();
         assert!(close(line[0], DVec2::new(-1.2, 0.0)) && close(line[2], DVec2::new(1.2, 0.0)));
+        // Two lines of two, nearer to one another than the piles in them.
+        let wide = PileCap { row_spacing: Some(0.9), ..cap(PileLayout::Grid { columns: 2, rows: 2 }) };
+        let four = wide.positions();
+        assert!(close(four[0], DVec2::new(-0.6, -0.45)) && close(four[3], DVec2::new(0.6, 0.45)));
+        assert!(close(wide.outline().bounds().1, DVec2::new(1.0, 0.85)));
+        assert!(wide.problem(1.0).is_some() && wide.problem(0.4).is_none());
         let ring = cap(PileLayout::Circle { count: 8, radius: 2.0, ring_width: None }).positions();
         assert!(ring.iter().all(|p| (p.length() - 2.0).abs() < 1e-12));
         assert!(close(ring[2], DVec2::new(0.0, 2.0)));
